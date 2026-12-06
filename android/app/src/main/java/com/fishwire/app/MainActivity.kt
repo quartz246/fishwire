@@ -35,12 +35,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Bg = Color(0xFF0B0F14)
-private val Card = Color(0xFF141B23)
-private val Mint = Color(0xFF2EE6A6)
-private val Amber = Color(0xFFFFC857)
-private val Dim = Color(0xFF8A97A6)
-private val Red = Color(0xFFFF6B6B)
+private val Bg = Color(0xFF0F4C75)
+private val Card = Color(0xFF17608F)
+private val Mint = Color(0xFF8FE3F2)
+private val Amber = Color(0xFFF5A25D)
+private val Dim = Color(0xFFB5D3E6)
+private val Red = Color(0xFFFF8A80)
+private val Manrope = FontFamily(androidx.compose.ui.text.font.Font(R.font.manrope, FontWeight.ExtraBold))
 
 class MainActivity : ComponentActivity() {
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { Relay.startBle() }
@@ -70,7 +71,7 @@ fun App() {
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Fishwire", color = Mint, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                Text("Fishwire", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, fontFamily = Manrope, letterSpacing = (-0.5).sp)
                 Spacer(Modifier.width(8.dp))
                 Text("pay with no signal", color = Dim, fontSize = 13.sp)
             }
@@ -121,7 +122,7 @@ fun SendTab() {
         OutlinedTextField(body, { body = it }, label = { Text("Message") }, modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp))
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            fees.forEachIndexed { i, (n, f) -> FilterChip(selected = speed == i, onClick = { speed = i }, modifier = Modifier.weight(1f), label = { Column { Text(n, fontSize = 13.sp); Text("$f OKB", fontSize = 11.sp, color = Dim) } }) }
+            fees.forEachIndexed { i, (n, f) -> FilterChip(selected = speed == i, onClick = { speed = i }, modifier = Modifier.weight(1f), colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Amber, selectedLabelColor = Bg, labelColor = Color.White), label = { Column { Text(n, fontSize = 13.sp); Text("$f OKB", fontSize = 11.sp, color = if (speed == i) Bg else Dim) } }) }
         }
         Text(if (Privacy.isPrivateAddress(to)) "🔒 Private: sent to a one-time address and encrypted. Relays and the chain can't see who gets it or what it says."
              else "Relays are paid only if the message arrives. No delivery, no charge.", color = if (Privacy.isPrivateAddress(to)) Mint else Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
