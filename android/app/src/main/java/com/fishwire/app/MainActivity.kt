@@ -35,12 +35,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Bg = Color(0xFF0F4C75)
-private val Card = Color(0xFF17608F)
-private val Mint = Color(0xFF8FE3F2)
-private val Amber = Color(0xFFF5A25D)
-private val Dim = Color(0xFFB5D3E6)
-private val Red = Color(0xFFFF8A80)
+private val Bg = Color(0xFFF7F9FC)      // near-white page
+private val Card = Color(0xFFE8F1FA)    // light blue panels
+private val Mint = Color(0xFF1F6FB2)    // the brand blue
+private val Amber = Color(0xFF3D9BE0)   // lighter blue for in-progress states
+private val Dim = Color(0xFF5B6B7E)     // slate for secondary text
+private val Red = Color(0xFFC62828)
+private val Ink = Color(0xFF0B2540)     // navy for main text
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private val Manrope = FontFamily(androidx.compose.ui.text.font.Font(R.font.manrope, FontWeight.ExtraBold,
     variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(800))))
@@ -57,7 +58,8 @@ class MainActivity : ComponentActivity() {
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) ask.launch(need.toTypedArray())
         try { RelayService.start(this) } catch (_: Exception) {}
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Bg, surface = Card)) { App() } }
+        setContent { MaterialTheme(colorScheme = lightColorScheme(primary = Mint, onPrimary = Color.White, background = Bg, onBackground = Ink, surface = Color.White, onSurface = Ink,
+            surfaceVariant = Card, onSurfaceVariant = Dim, outline = Color(0xFFB8C7D9), secondaryContainer = Card, onSecondaryContainer = Ink)) { App() } }
     }
 }
 
@@ -65,18 +67,19 @@ class MainActivity : ComponentActivity() {
 fun App() {
     var tab by remember { mutableIntStateOf(0) }
     Scaffold(containerColor = Bg, bottomBar = {
-        NavigationBar(containerColor = Card) {
+        NavigationBar(containerColor = Color.White) {
             listOf("Pay" to Icons.Filled.Send, "Nearby" to Icons.Filled.Hub, "Inbox" to Icons.Filled.Inbox, "Wallet" to Icons.Filled.AccountBalanceWallet)
                 .forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Bg, indicatorColor = Mint))
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, indicatorColor = Mint))
                 }
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Fishwire", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, fontFamily = Manrope, letterSpacing = (-0.5).sp)
+                Text(androidx.compose.ui.text.buildAnnotatedString { append("Fish"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Mint)); append("wire"); pop() },
+                    color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, fontFamily = Manrope, letterSpacing = (-0.5).sp)
                 Spacer(Modifier.width(8.dp))
                 Text("pay without data", color = Dim, fontSize = 13.sp)
             }
@@ -107,7 +110,7 @@ fun StatusBar() {
         Box(Modifier.size(12.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(sub, color = Dim, fontSize = 13.sp)
         }
     }
@@ -145,7 +148,7 @@ fun SendTab() {
         Spacer(Modifier.height(8.dp))
         Text("Relay fee", color = Dim, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            fees.forEachIndexed { i, (n, f) -> FilterChip(selected = speed == i, onClick = { speed = i }, modifier = Modifier.weight(1f), colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Amber, selectedLabelColor = Bg, labelColor = Color.White), label = { Column { Text(n, fontSize = 13.sp); Text("$f OKB", fontSize = 11.sp, color = if (speed == i) Bg else Dim) } }) }
+            fees.forEachIndexed { i, (n, f) -> FilterChip(selected = speed == i, onClick = { speed = i }, modifier = Modifier.weight(1f), colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Mint, selectedLabelColor = Color.White, labelColor = Ink), label = { Column { Text(n, fontSize = 13.sp); Text("$f OKB", fontSize = 11.sp, color = if (speed == i) Color.White else Dim) } }) }
         }
         Text(if (private) "🔒 Private: one-time address, note encrypted. Relays can't see who you pay or what you wrote."
              else "The money moves only when the receiver signs. No delivery, no charge.", color = if (private) Mint else Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
@@ -155,7 +158,7 @@ fun SendTab() {
                 prefs.edit().putString("to", to).apply()
                 Relay.send(to, body, wei, Chain.wei(fees[speed].second)); body = ""
             }
-        }, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
+        }, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Color.White)) {
             Text(if (Relay.online) "Pay" else "Pay through the mesh", fontWeight = FontWeight.Bold)
         }
         var held by remember { mutableIntStateOf(0) }
@@ -174,7 +177,7 @@ fun Feed() {
     val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     LazyColumn(Modifier.fillMaxSize()) {
         items(Relay.log) { l ->
-            val c = when (l.kind) { "send" -> Color.White; "hop" -> Amber; "chain" -> Mint; "pay" -> Mint; "warn" -> Red; else -> Dim }
+            val c = when (l.kind) { "send" -> Ink; "hop" -> Amber; "chain" -> Mint; "pay" -> Color(0xFF12805C); "warn" -> Red; else -> Dim }
             Row(Modifier.padding(vertical = 4.dp)) {
                 Text(fmt.format(Date(l.at)), color = Dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(62.dp))
                 Text(l.text, color = c, fontSize = 13.sp)
@@ -191,11 +194,11 @@ fun NearbyTab() {
     val list = Relay.peers.values.sortedBy { it.dist }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Share my data as a relay", color = Color.White, modifier = Modifier.weight(1f))
+            Text("Share my data as a relay", color = Ink, modifier = Modifier.weight(1f))
             Switch(Relay.shareData, { Relay.shareData = it })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Act as if I have no data", color = Color.White, modifier = Modifier.weight(1f))
+            Text("Act as if I have no data", color = Ink, modifier = Modifier.weight(1f))
             Switch(Relay.dataOff, { Relay.dataOff = it })
         }
         Spacer(Modifier.height(8.dp))
@@ -206,7 +209,7 @@ fun NearbyTab() {
                     Icon(if (p.dist == 0) Icons.Filled.CellTower else Icons.Filled.PhoneAndroid, null, tint = if (p.dist == 0) Mint else Amber)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(p.name.ifBlank { Wallet.short(p.addr) }, color = Color.White)
+                        Text(p.name.ifBlank { Wallet.short(p.addr) }, color = Ink)
                         Text(Wallet.short(p.addr), color = Dim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     }
                     Text(when { p.dist == 0 && p.sat -> "has data · satellite"; p.dist == 0 -> "has data"; p.dist >= Relay.NO_ROUTE -> "no route"; else -> "${p.dist} hops to data" },
@@ -236,7 +239,7 @@ fun InboxTab() {
 fun MsgCard(head: String, body: String, status: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Card).padding(12.dp)) {
         Text(head, color = Dim, fontSize = 12.sp)
-        Text(body, color = Color.White, fontSize = 15.sp)
+        Text(body, color = Ink, fontSize = 15.sp)
         Text(status, color = Mint, fontSize = 12.sp)
     }
 }
@@ -255,7 +258,7 @@ fun WalletTab() {
     LaunchedEffect(Unit) { while (true) { refresh(); delay(10_000) } }
     Column {
         Text("Your address", color = Dim, fontSize = 13.sp)
-        Text(Wallet.address, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.clickable {
+        Text(Wallet.address, color = Ink, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.clickable {
             (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("address", Wallet.address)); note = "Address copied"
         })
         Spacer(Modifier.height(8.dp))
@@ -269,7 +272,7 @@ fun WalletTab() {
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ scope.launch(Dispatchers.IO) { note = try { "Top-up sent ${Wallet.short(Chain.topUp(Chain.wei("0.003")))}" } catch (e: Exception) { "Top-up failed: ${e.message}" } } },
-                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("Add 0.003 OKB") }
+                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Color.White)) { Text("Add 0.003 OKB") }
             OutlinedButton({ scope.launch(Dispatchers.IO) { note = try { "Withdraw sent ${Wallet.short(Chain.withdraw())}" } catch (e: Exception) { "Withdraw failed: ${e.message}" } } }) { Text("Withdraw earnings") }
         }
         if (note.isNotBlank()) Text(note, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
@@ -281,6 +284,6 @@ fun WalletTab() {
 @Composable
 fun Stat(k: String, v: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text(k, color = Dim, modifier = Modifier.weight(1f)); Text(v, color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text(k, color = Dim, modifier = Modifier.weight(1f)); Text(v, color = Ink, fontWeight = FontWeight.SemiBold)
     }
 }
