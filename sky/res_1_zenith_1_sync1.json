@@ -1,0 +1,14 @@
+[
+ {
+  "tx_dbm": 1,
+  "elev": "zenith 500 km",
+  "repeat": 1,
+  "sync_rep": 1,
+  "gain_dbi_for_90pct": 34,
+  "success_at_gain": 1.0,
+  "success_1db_below": 0.8333333333333334,
+  "pr_dbm": -122.0,
+  "symbols": 1168,
+  "minutes": 2.1
+ }
+]

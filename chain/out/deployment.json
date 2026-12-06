@@ -1,0 +1,12 @@
+{
+  "chainId": 196,
+  "processor": "0x97eF916F5787B5577fE7Fb874c291694d20f3A8D",
+  "transistors": "0xb529a8e726337950B78a1AFB4F82186a8fAc6caA",
+  "circuitId": "1",
+  "netlistHash": "0xb051c43df3ad63016368ac4a479779a375fb0a5c5401e0772e4b2438c00b1be3",
+  "evalMatches": 256,
+  "escrow": "0xac28d3b39a68560116d07da4ac4be0ede5e988d1",
+  "escrowV1": "0x0f96d6b102f969b51d5f8f67919907134287d7f4",
+  "treasury": "0xA37a8C08d0324A19893a4B55b376A79d9123aEcb",
+  "protocolBps": 1000
+}

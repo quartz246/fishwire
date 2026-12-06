@@ -1,0 +1,14 @@
+[
+ {
+  "tx_dbm": -2,
+  "elev": "30 deg",
+  "repeat": 1,
+  "sync_rep": 1,
+  "gain_dbi_for_90pct": 42,
+  "success_at_gain": 1.0,
+  "success_1db_below": 0.75,
+  "pr_dbm": -122.2,
+  "symbols": 1168,
+  "minutes": 2.1
+ }
+]

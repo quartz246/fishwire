@@ -1,0 +1,2 @@
+SIMULATION. 137-byte sky packet, body loss -3 dBi, noise -174 dBm/Hz + 2 dB NF, 110 ms/symbol, sync repeated x1, 12 trials/point
+tx +1 dBm  zenith 500 km R=9  needs 26 dBi (92% ok; Pr -130.0 dBm)  10256 symbols = 18.8 min

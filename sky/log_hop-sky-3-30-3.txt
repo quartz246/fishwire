@@ -1,0 +1,2 @@
+SIMULATION. 137-byte sky packet, body loss -3 dBi, noise -174 dBm/Hz + 2 dB NF, 110 ms/symbol, sync repeated x1, 12 trials/point
+tx +1 dBm  30 deg        R=3  needs 35 dBi (100% ok; Pr -126.2 dBm)  3440 symbols = 6.3 min
