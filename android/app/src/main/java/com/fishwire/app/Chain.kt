@@ -125,6 +125,8 @@ object Chain {
     }
 
     /** getMsg(bytes32) returns the Msg struct; `settled` is its 5th field (sender, recipient, fee, expiry, settled, ...). */
+    fun isSettled(id: String): Boolean = isSettledOnChain(id)
+
     private fun isSettledOnChain(id: String): Boolean = try {
         val data = FunctionEncoder.encode(Function("getMsg", listOf(Bytes32(Numeric.hexStringToByteArray(id))), emptyList()))
         val r = web3.ethCall(Transaction.createEthCallTransaction(Wallet.address, escrow, data), DefaultBlockParameterName.LATEST).send().value

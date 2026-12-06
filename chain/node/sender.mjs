@@ -8,7 +8,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 const [phone, recipient, body = 'Pay the farm 40 dollars for the seeds.', feeOkb = '0.0002', amountOkb = '0.001'] = process.argv.slice(2)
 const H = os.homedir() + '/.hop/'
 const xl = defineChain({ id: 196, name: 'X Layer', nativeCurrency: { name: 'OKB', symbol: 'OKB', decimals: 18 }, rpcUrls: { default: { http: ['https://rpc.xlayer.tech'] } } })
-const pub = createPublicClient({ chain: xl, transport: http() })
+const pub = createPublicClient({ chain: xl, transport: http(), pollingInterval: 400 })
 const me = privateKeyToAccount(fs.readFileSync(H + (process.env.SENDER_KEY || 'hop1') + '.key', 'utf8').trim())
 const dep = JSON.parse(fs.readFileSync(new URL('../out/deployment.json', import.meta.url))); const E = dep.escrow
 const abi = JSON.parse(fs.readFileSync(new URL('../out/RelayEscrow.abi.json', import.meta.url)))

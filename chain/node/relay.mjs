@@ -7,7 +7,7 @@ import { createPublicClient, createWalletClient, http, defineChain, formatEther,
 import { privateKeyToAccount } from 'viem/accounts'
 const H = os.homedir() + '/.hop/'
 const xl = defineChain({ id: 196, name: 'X Layer', nativeCurrency: { name: 'OKB', symbol: 'OKB', decimals: 18 }, rpcUrls: { default: { http: ['https://rpc.xlayer.tech'] } } })
-const pub = createPublicClient({ chain: xl, transport: http() })
+const pub = createPublicClient({ chain: xl, transport: http(), pollingInterval: 400 })   // check the chain often: confirmations show up within a block
 const me = privateKeyToAccount(fs.readFileSync(H + (process.env.RELAY_KEY || 'hop2') + '.key', 'utf8').trim())
 const inbox = privateKeyToAccount(fs.readFileSync(H + (process.env.RECIPIENT_KEY || 'deployer') + '.key', 'utf8').trim())
 const dep = JSON.parse(fs.readFileSync(new URL('../out/deployment.json', import.meta.url))); const E = dep.escrow
@@ -40,6 +40,20 @@ const server = process.env.NOMESH ? null : net.createServer(adopt).listen(Number
 if (process.env.NOMESH) log('mesh off: satellite bridge only on :47475')
 setInterval(() => send(JSON.stringify({ t: 'hello', a: NAME, dist: 0, name: NICK })), 3000)
 const seen = new Set()
+// Payments this relay posted that are not settled yet: id -> sender. When the receiver signs, the sender is told
+// over the mesh ("done"), so a phone with no data still learns that its payment arrived.
+const pending = new Map()
+setInterval(async () => {
+  for (const [id, sender] of [...pending]) {
+    try {
+      const m = await pub.readContract({ address: E, abi, functionName: 'getMsg', args: [id] })
+      if (!m.settled) continue
+      pending.delete(id); log('DELIVERED', id.slice(0, 10), '-> telling the sender over the mesh')
+      const note = JSON.stringify({ t: 'done', id, to: sender })
+      send(note); setTimeout(() => send(note), 1200); setTimeout(() => send(note), 3000)
+    } catch {}
+  }
+}, 1000)
 async function onData(s, c) {
   let p; try { p = JSON.parse(s) } catch { return }
   if (p.t !== 'msg' || p.next !== NAME) return
@@ -60,6 +74,7 @@ async function carry(p, via) {
     const tx = await createWalletClient({ account: me, chain: xl, transport: http() }).writeContract({ address: E, abi, functionName: 'post',
       args: [p.id, p.sender, p.recipient, amount, BigInt(p.fee), BigInt(p.expiry), payload, p.senderSig, hops, sigs] })
     await pub.waitForTransactionReceipt({ hash: tx }); log('POSTED on X Layer tx', tx)
+    pending.set(p.id, p.sender)                  // tell the sender over the mesh once the receiver has signed
   } catch (e) { log('post failed', e.shortMessage || e.message) }
 }
 // Satellite bridge: Bluetooth satellite messengers deliver the packet as text parts "HOP1 i/n tag <base64url>".
@@ -115,7 +130,8 @@ http2.createServer((q, r) => {
 }).listen(Number(process.env.SAT_PORT || 47475), '127.0.0.1')
 // recipient inbox: settle anything posted to RECIPIENT_KEY
 let from = (await pub.getBlockNumber()) - 50n
-setInterval(async () => { try {
+let inboxBusy = false
+setInterval(async () => { if (inboxBusy) return; inboxBusy = true; try {
   const head = await pub.getBlockNumber(); if (head < from) return
   const to = from + 99n < head ? from + 99n : head
   const ev = await pub.getContractEvents({ address: E, abi, eventName: 'Posted', args: { recipient: inbox.address }, fromBlock: from, toBlock: to }); from = to + 1n
@@ -124,4 +140,4 @@ setInterval(async () => { try {
     const rd = await pub.readContract({ address: E, abi, functionName: 'receiptDigest', args: [id] })
     const tx = await createWalletClient({ account: inbox, chain: xl, transport: http() }).writeContract({ address: E, abi, functionName: 'settle', args: [id, await inbox.signMessage({ message: { raw: rd } })] })
     await pub.waitForTransactionReceipt({ hash: tx }); log('RECEIPT signed, relays paid, tx', tx)
-  } } catch (e) { log('inbox err', e.shortMessage || e.message) } }, 1000)
+  } } catch (e) { log('inbox err', e.shortMessage || e.message) } finally { inboxBusy = false } }, 700)

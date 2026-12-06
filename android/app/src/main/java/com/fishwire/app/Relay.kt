@@ -44,11 +44,14 @@ import java.util.concurrent.ConcurrentHashMap
 /** What each phone tells its neighbours every few seconds. dist = hops to a phone with internet (0 = I have data). */
 @Serializable data class Ack(val t: String = "ack", val id: String, val by: String, val to: String)
 
+/** A relay with data tells the sender, back over the mesh, that the receiver has signed: the payment arrived. */
+@Serializable data class Done(val t: String = "done", val id: String, val to: String)
+
 @Serializable data class Hello(val t: String = "hello", val a: String, val dist: Int, val name: String = "", val sat: Boolean = false)
 
 data class Peer(val addr: String, val dist: Int, val name: String, val seen: Long, val via: String, val sat: Boolean = false)
 data class Line(val at: Long, val text: String, val kind: String = "info")   // kind: info | send | hop | chain | pay | warn
-data class Outgoing(val p: Packet, var status: String)
+data class Outgoing(val p: Packet, var status: String, val at: Long = System.currentTimeMillis(), val secs: Int = -1, val note: String = "")
 data class Inbox(val id: String, val from: String, val body: String, var status: String, val hops: Int, val amount: String = "0")
 
 object Relay {
@@ -102,6 +105,7 @@ object Relay {
         scope.launch { while (true) { delay(1000); try { resendUnconfirmed() } catch (_: Exception) {} } }
         scope.launch { while (true) { if (online) try { Chain.poll() } catch (e: Exception) { say("chain read failed: ${e.message}", "warn") }; delay(3000) } }
         scope.launch { while (true) { if (online) try { checkEarned() } catch (_: Exception) {}; delay(4000) } }
+        scope.launch { while (true) { if (online) try { for (o in outbox.toList()) if (o.status != "delivered" && o.status != "waiting" && Chain.isSettled(o.p.id)) arrived(o.p.id) } catch (_: Exception) {}; delay(2500) } }
         say("Fishwire is on. Your address ${Wallet.short(me)}")
     }
 
@@ -180,6 +184,10 @@ object Relay {
                     peers[h.a] = Peer(h.a, h.dist, h.name, System.currentTimeMillis(), from, h.sat)
                     if (fresh) say("Found ${h.name.ifBlank { Wallet.short(h.a) }} nearby" + if (h.dist == 0) (if (h.sat) " · has data by satellite" else " · has data") else "")
                 }
+                s.contains("\"t\":\"done\"") -> {
+                    val d = json.decodeFromString(Done.serializer(), s)
+                    if (d.to == Wallet.address) arrived(d.id)
+                }
                 s.contains("\"t\":\"ack\"") -> {
                     val a = json.decodeFromString(Ack.serializer(), s)
                     if (a.to != Wallet.address) return
@@ -242,6 +250,7 @@ object Relay {
         val used = p.hops.map { it.a }.toSet() + p.sender + p.recipient
         val best = peers.values.filter { it.addr !in used && it.dist < NO_ROUTE }.minByOrNull { it.dist }
         if (best == null) {
+            mark(p.id, "waiting")
             if (holding.putIfAbsent(p.id, p) == null) say("No route to data yet. Holding the payment and passing it to the next phone that comes near.", "hop")
             return
         }
@@ -255,7 +264,17 @@ object Relay {
 
     private fun mark(id: String, status: String) = scope.launch(Dispatchers.Main) {
         val i = outbox.indexOfFirst { it.p.id == id }
-        if (i >= 0) outbox[i] = Outgoing(outbox[i].p, status)
+        if (i >= 0 && outbox[i].status != "delivered") outbox[i] = outbox[i].copy(status = status)
+    }
+
+    /** The receiver signed: show the sender it arrived, and how long it took. */
+    fun arrived(id: String) = scope.launch(Dispatchers.Main) {
+        val i = outbox.indexOfFirst { it.p.id == id }
+        if (i >= 0 && outbox[i].status != "delivered") {
+            val o = outbox[i]
+            outbox[i] = o.copy(status = "delivered", secs = ((System.currentTimeMillis() - o.at + 500) / 1000).toInt())
+            say("Delivered: ${Chain.okb(BigInteger(o.p.amount))} OKB arrived", "pay")
+        }
     }
 
     /** Owner pays someone. The signed voucher lets any relay post it later; amount and relay fee come out of the prepaid balance. */
@@ -271,7 +290,7 @@ object Relay {
         val v = Proofs.voucherHash(id, Wallet.address, r, amountWei, feeWei, expiry, draft.payload())
         val p = draft.copy(senderSig = Numeric.toHexString(Wallet.sign(v)))
         if (private) say("Private payment: one-time address ${Wallet.short(r)}, note encrypted. Relays can't see who you pay or what you wrote.", "send")
-        scope.launch(Dispatchers.Main) { outbox.add(0, Outgoing(if (private) p.copy(body = "🔒 $body") else p, "looking for a route")) }
+        scope.launch(Dispatchers.Main) { outbox.add(0, Outgoing(p, "waiting", note = body)) }
         say("You paid ${Chain.okb(amountWei)} OKB to ${Wallet.short(r)} · relay fee ${Chain.okb(feeWei)} OKB · nothing is charged unless it arrives", "send")
         route(p)
     }
