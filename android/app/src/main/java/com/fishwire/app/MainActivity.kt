@@ -41,7 +41,9 @@ private val Mint = Color(0xFF8FE3F2)
 private val Amber = Color(0xFFF5A25D)
 private val Dim = Color(0xFFB5D3E6)
 private val Red = Color(0xFFFF8A80)
-private val Manrope = FontFamily(androidx.compose.ui.text.font.Font(R.font.manrope, FontWeight.ExtraBold))
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val Manrope = FontFamily(androidx.compose.ui.text.font.Font(R.font.manrope, FontWeight.ExtraBold,
+    variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(800))))
 
 class MainActivity : ComponentActivity() {
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { Relay.startBle() }
@@ -51,7 +53,10 @@ class MainActivity : ComponentActivity() {
         Wallet.load(this)
         Chain.load(this)
         Relay.start(this)
-        if (!BleLink.allowed(this)) ask.launch(BleLink.permissions)
+        val need = (BleLink.permissions.toList() + (if (android.os.Build.VERSION.SDK_INT >= 33) listOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyList()))
+            .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (need.isNotEmpty()) ask.launch(need.toTypedArray())
+        try { RelayService.start(this) } catch (_: Exception) {}
         setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Bg, surface = Card)) { App() } }
     }
 }
@@ -61,7 +66,7 @@ fun App() {
     var tab by remember { mutableIntStateOf(0) }
     Scaffold(containerColor = Bg, bottomBar = {
         NavigationBar(containerColor = Card) {
-            listOf("Send" to Icons.Filled.Send, "Nearby" to Icons.Filled.Hub, "Inbox" to Icons.Filled.Inbox, "Wallet" to Icons.Filled.AccountBalanceWallet)
+            listOf("Pay" to Icons.Filled.Send, "Nearby" to Icons.Filled.Hub, "Inbox" to Icons.Filled.Inbox, "Wallet" to Icons.Filled.AccountBalanceWallet)
                 .forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Bg, indicatorColor = Mint))
@@ -73,7 +78,7 @@ fun App() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Fishwire", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, fontFamily = Manrope, letterSpacing = (-0.5).sp)
                 Spacer(Modifier.width(8.dp))
-                Text("pay with no signal", color = Dim, fontSize = 13.sp)
+                Text("pay without data", color = Dim, fontSize = 13.sp)
             }
             Spacer(Modifier.height(8.dp))
             StatusBar()
@@ -91,7 +96,8 @@ fun StatusBar() {
     val near = Relay.peers.size
     val data = Relay.nearbyData()
     val (color, title, sub) = when {
-        Relay.online -> Triple(Mint, "You have data", if (Relay.shareData) "Relaying for $near phone${if (near == 1) "" else "s"} nearby · you earn on every delivery" else "Not relaying")
+        Relay.online && Relay.shareData -> Triple(Mint, "Relay on · earning", (if (near == 0) "Ready to carry payments" else "$near phone${if (near == 1) "" else "s"} nearby") + " · earned ${Chain.okb(Relay.earned)} OKB")
+        Relay.online -> Triple(Dim, "You have data", "Relay is off")
         data > 0 -> Triple(Mint, "No data · $data data relay${if (data > 1) "s" else ""} nearby", "Messages go out through them")
         Relay.dist < Relay.NO_ROUTE -> Triple(Amber, "No data · route ${Relay.dist} hops away", "Hops over Bluetooth / Wi-Fi to a phone with data")
         near > 0 -> Triple(Amber, "No data · $near phone${if (near > 1) "s" else ""} nearby", "No route to data yet. Messages are held and passed on")
@@ -107,40 +113,55 @@ fun StatusBar() {
     }
 }
 
+/** The pay form lives outside the screen so it survives switching tabs. */
+object PayForm {
+    var to by mutableStateOf("")
+    var amount by mutableStateOf("0.001")
+    var note by mutableStateOf("")
+    var loaded = false
+}
+
 @Composable
 fun SendTab() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("hop", Context.MODE_PRIVATE) }
-    var to by remember { mutableStateOf(prefs.getString("to", "") ?: "") }
-    var body by remember { mutableStateOf("") }
+    if (!PayForm.loaded) { PayForm.to = prefs.getString("to", "") ?: ""; PayForm.loaded = true }
+    var to by PayForm::to
+    var body by PayForm::note
+    var amount by PayForm::amount
     var speed by remember { mutableIntStateOf(1) }
     val fees = listOf("Patient" to "0.00005", "Normal" to "0.0001", "Fast" to "0.0002")
+    val private = Privacy.isPrivateAddress(to)
     Column {
-        OutlinedTextField(to, { to = it.trim() }, label = { Text("To: wallet 0x… or private hop:…") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        OutlinedTextField(to, { to = it.trim(); prefs.edit().putString("to", to).apply() }, label = { Text("Pay to: wallet 0x… or private hop:…") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp))
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(body, { body = it }, label = { Text("Message") }, modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(amount, { amount = it.trim() }, label = { Text("Amount (OKB)") }, singleLine = true, modifier = Modifier.weight(1f),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                textStyle = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold, fontSize = 18.sp))
+            OutlinedTextField(body, { body = it }, label = { Text("Note") }, singleLine = true, modifier = Modifier.weight(1.6f))
+        }
         Spacer(Modifier.height(8.dp))
+        Text("Relay fee", color = Dim, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             fees.forEachIndexed { i, (n, f) -> FilterChip(selected = speed == i, onClick = { speed = i }, modifier = Modifier.weight(1f), colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Amber, selectedLabelColor = Bg, labelColor = Color.White), label = { Column { Text(n, fontSize = 13.sp); Text("$f OKB", fontSize = 11.sp, color = if (speed == i) Bg else Dim) } }) }
         }
-        Text(if (Privacy.isPrivateAddress(to)) "🔒 Private: sent to a one-time address and encrypted. Relays and the chain can't see who gets it or what it says."
-             else "Relays are paid only if the message arrives. No delivery, no charge.", color = if (Privacy.isPrivateAddress(to)) Mint else Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+        Text(if (private) "🔒 Private: one-time address, note encrypted. Relays can't see who you pay or what you wrote."
+             else "The money moves only when the receiver signs. No delivery, no charge.", color = if (private) Mint else Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
         Button(onClick = {
-            if ((to.length == 42 || Privacy.isPrivateAddress(to)) && body.isNotBlank()) {
+            val wei = try { Chain.wei(amount) } catch (_: Exception) { null }
+            if ((to.length == 42 || private) && wei != null && wei.signum() >= 0) {
                 prefs.edit().putString("to", to).apply()
-                Relay.send(to, body, Chain.wei(fees[speed].second)); body = ""
+                Relay.send(to, body, wei, Chain.wei(fees[speed].second)); body = ""
             }
         }, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
-            Text(if (Relay.online) "Send" else "Send through the mesh", fontWeight = FontWeight.Bold)
+            Text(if (Relay.online) "Pay" else "Pay through the mesh", fontWeight = FontWeight.Bold)
         }
         var held by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) { while (true) { held = Relay.held().size; delay(1000) } }
         if (held > 0 && !Relay.online) OutlinedButton(onClick = { Relay.held().firstOrNull()?.let { SatLink.share(ctx, it) } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Icon(Icons.Filled.SatelliteAlt, null); Spacer(Modifier.width(8.dp)); Text("Nobody near? Send by satellite messenger")
-        }
-        if (held > 0 && !Relay.online) OutlinedButton(onClick = { Relay.held().firstOrNull()?.let { Relay.beamSky(ctx, it) } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Icon(Icons.Filled.RssFeed, null); Spacer(Modifier.width(8.dp)); Text("Sky beam to satellite (experimental)")
+            Icon(Icons.Filled.SatelliteAlt, null); Spacer(Modifier.width(8.dp)); Text("Nobody near? Send by satellite text")
         }
         Spacer(Modifier.height(12.dp))
         Text("Activity", color = Dim, fontSize = 13.sp)
@@ -202,12 +223,12 @@ fun InboxTab() {
         Text("Sent", color = Dim, fontSize = 13.sp)
         if (Relay.outbox.isEmpty()) Text("Nothing sent yet.", color = Dim)
         Relay.outbox.take(5).forEach { o ->
-            MsgCard("To ${Wallet.short(o.p.recipient)}", o.p.body, o.status)
+            MsgCard("To ${Wallet.short(o.p.recipient)} · ${Chain.okb(java.math.BigInteger(o.p.amount))} OKB", o.p.body, o.status)
         }
         Spacer(Modifier.height(12.dp))
         Text("Received", color = Dim, fontSize = 13.sp)
         if (Relay.inbox.isEmpty()) Text("Nothing received yet.", color = Dim)
-        LazyColumn { items(Relay.inbox) { m -> MsgCard("From ${Wallet.short(m.from)} · ${m.hops} relays", m.body, m.status) } }
+        LazyColumn { items(Relay.inbox) { m -> MsgCard("From ${Wallet.short(m.from)} · +${Chain.okb(java.math.BigInteger(m.amount))} OKB · ${m.hops} relay${if (m.hops == 1) "" else "s"}", m.body, m.status) } }
     }
 }
 
@@ -244,11 +265,11 @@ fun WalletTab() {
             (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("private address", pa)); note = "Private address copied"
         })
         Spacer(Modifier.height(12.dp))
-        Stat("Wallet", "$bal OKB"); Stat("Prepaid for messages", "$dep OKB"); Stat("Earned relaying", "$earned OKB")
+        Stat("Wallet", "$bal OKB"); Stat("Fishwire balance (pays offline)", "$dep OKB"); Stat("Earned relaying", "$earned OKB")
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ scope.launch(Dispatchers.IO) { note = try { "Top-up sent ${Wallet.short(Chain.topUp(Chain.wei("0.001")))}" } catch (e: Exception) { "Top-up failed: ${e.message}" } } },
-                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("Prepay 0.001 OKB") }
+            Button({ scope.launch(Dispatchers.IO) { note = try { "Top-up sent ${Wallet.short(Chain.topUp(Chain.wei("0.003")))}" } catch (e: Exception) { "Top-up failed: ${e.message}" } } },
+                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("Add 0.003 OKB") }
             OutlinedButton({ scope.launch(Dispatchers.IO) { note = try { "Withdraw sent ${Wallet.short(Chain.withdraw())}" } catch (e: Exception) { "Withdraw failed: ${e.message}" } } }) { Text("Withdraw earnings") }
         }
         if (note.isNotBlank()) Text(note, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))

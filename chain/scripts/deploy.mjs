@@ -25,4 +25,7 @@ if (!live) { console.log("DRY RUN: nothing sent."); process.exit(0); }
 const hash = await W.client.deployContract({ abi: art.abi, bytecode: art.bytecode, args: [processor, circuitId, C.netlistHash, TREASURY] });
 const r = await pub.waitForTransactionReceipt({ hash });
 console.log(`RelayEscrow at ${r.contractAddress} (tx ${hash})`);
-writeFileSync(depPath, JSON.stringify({ ...dep, escrowV1: dep.escrowV1 ?? dep.escrow, escrow: r.contractAddress, treasury: TREASURY, protocolBps: 1000 }, null, 2));
+// keep every earlier escrow: the one being replaced becomes escrowV<n> (n = first free number)
+const prev = {}; if (dep.escrow) { let n = 1; while (dep['escrowV' + n]) n++; prev['escrowV' + n] = dep.escrow }
+const { treasury: _t, protocolBps: _b, ...rest } = dep
+writeFileSync(depPath, JSON.stringify({ ...rest, ...prev, escrow: r.contractAddress, treasury: TREASURY, protocolBps: 1000 }, null, 2));

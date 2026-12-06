@@ -7,14 +7,15 @@ interface ITapeOutCircuits {
     function netlist(uint256 id) external view returns (bytes memory);
 }
 
-/// Hop: pay-to-relay for a phone mesh.
+/// Fishwire (Hop) v3: a relayed message that carries a real payment, over a phone mesh.
 /// 1. While online, a sender tops up a deposit here.
-/// 2. Offline, the sender signs a voucher (message, recipient, fee, expiry). The message hops phone to phone;
+/// 2. Offline, the sender signs a voucher (message, recipient, amount, fee, expiry). The message hops phone to phone;
 ///    every hop signs (msgId, previous holder, itself).
-/// 3. The first phone with data (the gateway, last hop) calls post(): voucher and path are checked, the fee is
+/// 3. The first phone with data (the gateway, last hop) calls post(): voucher and path are checked, amount + fee are
 ///    locked from the sender's deposit, and the message is published in the Posted event, which the recipient reads.
 /// 4. The recipient signs a receipt; anyone submits it with settle(). A public TapeOut circuit decides from the facts
-///    whether to pay the path, return the fee (delivered with no hops), or refund after expiry.
+///    whether to pay the recipient and the path, pay the recipient and return the fee (delivered with no hops),
+///    or refund amount + fee after expiry.
 contract RelayEscrow {
     uint8 internal constant PAY_PATH = 1;
     uint8 internal constant DELIVERED_DIRECT = 2;
@@ -25,6 +26,7 @@ contract RelayEscrow {
     uint256 public constant MAX_HOPS = 8;
     uint256 public constant MAX_PAYLOAD = 2048;
     uint256 public constant WITHDRAW_DELAY = 6 hours;    // outstanding vouchers can still be posted meanwhile
+    uint256 internal constant PUSH_GAS = 30_000;         // gas given to the recipient when the amount is pushed
 
     ITapeOutCircuits public immutable processor;
     uint256 public immutable circuitId;
@@ -40,6 +42,7 @@ contract RelayEscrow {
         bool pathValid;
         bool distinct;
         bool voucherValid;
+        uint96 amount;                                   // the payment carried to the recipient
         address[] hops;
     }
 
@@ -51,8 +54,9 @@ contract RelayEscrow {
 
     event Deposited(address indexed sender, uint256 amount, uint256 total);
     event WithdrawRequested(address indexed sender, uint256 amount, uint256 readyAt);
-    event Posted(bytes32 indexed msgId, address indexed sender, address indexed recipient, uint256 fee, uint64 expiry, bytes payload, address[] hops);
+    event Posted(bytes32 indexed msgId, address indexed sender, address indexed recipient, uint256 amount, uint256 fee, uint64 expiry, bytes payload, address[] hops);
     event Settled(bytes32 indexed msgId, uint8 decision, uint8 facts);
+    event Delivered(bytes32 indexed msgId, address indexed recipient, uint256 amount);
     event Paid(bytes32 indexed msgId, address indexed hop, uint256 amount);
     event Withdrawn(address indexed who, uint256 amount);
     event ProtocolFee(bytes32 indexed msgId, uint256 amount);
@@ -99,10 +103,10 @@ contract RelayEscrow {
     }
 
     // ---- digests (EIP-191 "\x19Ethereum Signed Message:\n32" over these) ----
-    function voucherDigest(bytes32 msgId, address sender, address recipient, uint256 fee, uint64 expiry, bytes calldata payload)
+    function voucherDigest(bytes32 msgId, address sender, address recipient, uint256 amount, uint256 fee, uint64 expiry, bytes calldata payload)
         public view returns (bytes32)
     {
-        return keccak256(abi.encode(address(this), block.chainid, msgId, sender, recipient, fee, expiry, keccak256(payload)));
+        return keccak256(abi.encode(address(this), block.chainid, msgId, sender, recipient, amount, fee, expiry, keccak256(payload)));
     }
 
     function hopDigest(bytes32 msgId, address prev, address hop) public pure returns (bytes32) {
@@ -113,9 +117,9 @@ contract RelayEscrow {
         return keccak256(abi.encode(msgId, "delivered"));
     }
 
-    // ---- post: the gateway publishes the message and locks the fee ----
+    // ---- post: the gateway publishes the message and locks amount + fee ----
     function post(
-        bytes32 msgId, address sender, address recipient, uint96 fee, uint64 expiry,
+        bytes32 msgId, address sender, address recipient, uint96 amount, uint96 fee, uint64 expiry,
         bytes calldata payload, bytes calldata senderSig, address[] calldata hops, bytes[] calldata hopSigs
     ) external {
         require(msgs[msgId].sender == address(0), "msgId used");
@@ -124,9 +128,10 @@ contract RelayEscrow {
         require(expiry > block.timestamp, "expired");
         // the gateway posts: the last hop, or the sender itself when it has data (no hops). Stops front-running.
         require(msg.sender == (hops.length == 0 ? sender : hops[hops.length - 1]), "not gateway");
-        require(_signer(voucherDigest(msgId, sender, recipient, fee, expiry, payload), senderSig) == sender, "voucher");
-        require(deposits[sender] >= fee, "deposit");
-        deposits[sender] -= fee;
+        require(_signer(voucherDigest(msgId, sender, recipient, amount, fee, expiry, payload), senderSig) == sender, "voucher");
+        uint256 locked = uint256(amount) + fee;
+        require(deposits[sender] >= locked, "deposit");
+        deposits[sender] -= locked;
 
         bool pathOk = true;
         bool distinct = true;
@@ -147,8 +152,9 @@ contract RelayEscrow {
         m.pathValid = pathOk;
         m.distinct = distinct;
         m.voucherValid = true;
+        m.amount = amount;
         m.hops = hops;
-        emit Posted(msgId, sender, recipient, fee, expiry, payload, hops);
+        emit Posted(msgId, sender, recipient, amount, fee, expiry, payload, hops);
     }
 
     // ---- settle: the circuit decides ----
@@ -172,12 +178,15 @@ contract RelayEscrow {
     }
 
     /// Anyone may call. receiptSig may be empty for an expiry refund.
+    /// The message is closed and every balance is final before any money leaves (checks, effects, interactions).
     function settle(bytes32 msgId, bytes calldata receiptSig) external {
         uint8 f = facts(msgId, receiptSig);
         uint8 out = decide(f);
+        if (out != PAY_PATH && out != DELIVERED_DIRECT && out != REFUND) revert RulesNotMet(f, out);
         Msg storage m = msgs[msgId];
+        m.settled = true;
+        uint256 amount = m.amount;
         if (out == PAY_PATH) {
-            m.settled = true;
             uint256 n = m.hops.length;
             uint256 cut = uint256(m.fee) * PROTOCOL_BPS / 10000;
             _credit(msgId, treasury, cut);
@@ -190,13 +199,14 @@ contract RelayEscrow {
                 for (uint256 i; i < n - 1; i++) _credit(msgId, m.hops[i], each);
                 _credit(msgId, m.hops[n - 1], fee - each * (n - 1)); // gateway: 40% plus rounding dust
             }
-        } else if (out == DELIVERED_DIRECT || out == REFUND) {
-            m.settled = true;
-            deposits[m.sender] += m.fee;
+        } else if (out == DELIVERED_DIRECT) {
+            deposits[m.sender] += m.fee;                 // no relay worked: the fee goes back
         } else {
-            revert RulesNotMet(f, out);
+            deposits[m.sender] += amount + m.fee;        // refund: nothing reaches the recipient
+            amount = 0;
         }
         emit Settled(msgId, out, f);
+        if (amount != 0) _deliver(msgId, m.recipient, amount);
     }
 
     function getMsg(bytes32 msgId) external view returns (Msg memory) { return msgs[msgId]; }
@@ -205,6 +215,15 @@ contract RelayEscrow {
     function _credit(bytes32 msgId, address to, uint256 amt) internal {
         balances[to] += amt;
         emit Paid(msgId, to, amt);
+    }
+
+    /// Push the payment to the recipient. The only external call in settle(), and the last thing it does.
+    /// A recipient that cannot take the push (reverts, or needs more than PUSH_GAS) is credited and pulls with withdraw().
+    function _deliver(bytes32 msgId, address to, uint256 amt) internal {
+        emit Delivered(msgId, to, amt);
+        bool ok;
+        assembly ("memory-safe") { ok := call(PUSH_GAS, to, amt, 0, 0, 0, 0) } // return data is not copied
+        if (!ok) balances[to] += amt;
     }
 
     function _send(address to, uint256 amt) internal {

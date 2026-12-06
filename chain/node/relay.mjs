@@ -1,6 +1,6 @@
 // Fishwire relay node (any device with data): joins the phone mesh over Wi-Fi (mDNS _hopmesh._tcp + TCP frames),
 // advertises "has data" (dist 0), signs its hop on packets handed to it and posts them to the escrow on X Layer.
-// Also acts as the recipient inbox for RECIPIENT_KEY: settles messages addressed to it (signs the receipt).
+// Also acts as the recipient inbox for RECIPIENT_KEY: settles messages addressed to it (signs the receipt, which pays it the amount).
 import net from 'net'; import http2 from 'http'; import fs from 'fs'; import os from 'os'
 import { Bonjour } from 'bonjour-service'
 import { createPublicClient, createWalletClient, http, defineChain, formatEther, recoverMessageAddress, keccak256 } from 'viem'
@@ -49,7 +49,8 @@ async function onData(s, c) {
   await carry(p, 'mesh')
 }
 async function carry(p, via) {
-  log(`[${via}] packet ${p.id.slice(0, 10)} from ${p.sender.slice(0, 10)} -> ${p.recipient.slice(0, 10)} fee ${formatEther(BigInt(p.fee))} OKB, ${p.hops.length} hops so far`)
+  const amount = BigInt(p.amount || '0')   // decimal wei string; packets without it carry no payment
+  log(`[${via}] packet ${p.id.slice(0, 10)} from ${p.sender.slice(0, 10)} -> ${p.recipient.slice(0, 10)} amount ${formatEther(amount)} OKB, fee ${formatEther(BigInt(p.fee))} OKB, ${p.hops.length} hops so far`)
   const prev = p.hops.length ? p.hops[p.hops.length - 1].a : p.sender
   const hd = await pub.readContract({ address: E, abi, functionName: 'hopDigest', args: [p.id, prev, me.address] })
   const hops = [...p.hops.map(h => h.a), me.address], sigs = [...p.hops.map(h => h.s), await me.signMessage({ message: { raw: hd } })]
@@ -57,35 +58,37 @@ async function carry(p, via) {
   if (p.bin) log('private send: one-time recipient, encrypted payload', (payload.length - 2) / 2, 'bytes')
   try {
     const tx = await createWalletClient({ account: me, chain: xl, transport: http() }).writeContract({ address: E, abi, functionName: 'post',
-      args: [p.id, p.sender, p.recipient, BigInt(p.fee), BigInt(p.expiry), payload, p.senderSig, hops, sigs] })
+      args: [p.id, p.sender, p.recipient, amount, BigInt(p.fee), BigInt(p.expiry), payload, p.senderSig, hops, sigs] })
     await pub.waitForTransactionReceipt({ hash: tx }); log('POSTED on X Layer tx', tx)
   } catch (e) { log('post failed', e.shortMessage || e.message) }
 }
 // Satellite bridge: Bluetooth satellite messengers deliver the packet as text parts "HOP1 i/n tag <base64url>".
 // POST them (any order, one or many per request) to http://<bridge>:47475/sat; the bridge rebuilds and posts as gateway.
+// Rebuilt bytes: ver 1 | id 32 | sender 20 | recipient 20 | amount 12 | fee 12 | expiry 8 | sig 65 | nHops 1 | hops (20+65 each) | len 2 | payload | priv 1.
 const parts = new Map()
 function unpack(b) {
   let o = 0; const take = n => { const x = b.subarray(o, o + n); o += n; return x }, hex = x => '0x' + Buffer.from(x).toString('hex')
   if (take(1)[0] !== 1) throw new Error('bad version')
-  const id = hex(take(32)), sender = hex(take(20)), recipient = hex(take(20)), fee = BigInt(hex(take(12))).toString(), expiry = Number(BigInt(hex(take(8))))
+  const id = hex(take(32)), sender = hex(take(20)), recipient = hex(take(20))
+  const amount = BigInt(hex(take(12))).toString(), fee = BigInt(hex(take(12))).toString(), expiry = Number(BigInt(hex(take(8))))
   const senderSig = hex(take(65)), n = take(1)[0], hops = []
   for (let i = 0; i < n; i++) hops.push({ a: hex(take(20)), s: hex(take(65)) })
   const len = take(2).readUInt16BE(0), pl = take(len), priv = take(1)[0] === 1
-  return { t: 'msg', id, sender, recipient, fee, expiry, senderSig, hops, body: priv ? '' : Buffer.from(pl).toString('utf8'), bin: priv ? hex(pl) : '' }
+  return { t: 'msg', id, sender, recipient, amount, fee, expiry, senderSig, hops, body: priv ? '' : Buffer.from(pl).toString('utf8'), bin: priv ? hex(pl) : '' }
 }
 // Hop Sky: a satellite ground station forwards the decoded sky packet (hex) to POST /sky.
-// Format (SkyLink.kt): ver 2 | nonce 4 | sender 20 | recipient 20 | fee 8 | expiry 4 | sig 65 | len 1 | msg.
+// Format (SkyLink.kt): ver 3 | nonce 4 | sender 20 | recipient 20 | amount 8 | fee 8 | expiry 4 | sig 65 | len 1 | msg.
 // msgId never travels: keccak256("hop-sky" | sender | nonce4).
 export function unpackSky(b) {
   let o = 0; const take = n => { if (o + n > b.length) throw new Error('short packet'); const x = b.subarray(o, o + n); o += n; return x }
   const hex = x => '0x' + Buffer.from(x).toString('hex')
-  if (take(1)[0] !== 2) throw new Error('bad sky version')
+  if (take(1)[0] !== 3) throw new Error('bad sky version')
   const nonce = take(4), senderB = take(20), sender = hex(senderB), recipient = hex(take(20))
-  const fee = BigInt(hex(take(8))).toString(), expiry = Number(BigInt(hex(take(4)))), senderSig = hex(take(65))
+  const amount = BigInt(hex(take(8))).toString(), fee = BigInt(hex(take(8))).toString(), expiry = Number(BigInt(hex(take(4)))), senderSig = hex(take(65))
   const len = take(1)[0], msg = take(len)
   const id = keccak256(Buffer.concat([Buffer.from('hop-sky'), senderB, nonce]))
   const priv = len >= 62 && msg[0] === 0x48
-  return { t: 'msg', id, sender, recipient, fee, expiry, senderSig, hops: [], body: priv ? '' : Buffer.from(msg).toString('utf8'), bin: priv ? hex(msg) : '' }
+  return { t: 'msg', id, sender, recipient, amount, fee, expiry, senderSig, hops: [], body: priv ? '' : Buffer.from(msg).toString('utf8'), bin: priv ? hex(msg) : '' }
 }
 http2.createServer((q, r) => {
   if (q.method === 'POST' && q.url.startsWith('/sky')) {
@@ -117,7 +120,7 @@ setInterval(async () => { try {
   const to = from + 99n < head ? from + 99n : head
   const ev = await pub.getContractEvents({ address: E, abi, eventName: 'Posted', args: { recipient: inbox.address }, fromBlock: from, toBlock: to }); from = to + 1n
   for (const l of ev) {
-    const id = l.args.msgId; log(`INBOX ${inbox.address.slice(0, 10)} got "${Buffer.from(l.args.payload.slice(2), 'hex')}" via ${l.args.hops.length} relays`)
+    const id = l.args.msgId; log(`INBOX ${inbox.address.slice(0, 10)} received ${formatEther(l.args.amount)} OKB, note "${Buffer.from(l.args.payload.slice(2), 'hex')}" via ${l.args.hops.length} relays`)
     const rd = await pub.readContract({ address: E, abi, functionName: 'receiptDigest', args: [id] })
     const tx = await createWalletClient({ account: inbox, chain: xl, transport: http() }).writeContract({ address: E, abi, functionName: 'settle', args: [id, await inbox.signMessage({ message: { raw: rd } })] })
     await pub.waitForTransactionReceipt({ hash: tx }); log('RECEIPT signed, relays paid, tx', tx)

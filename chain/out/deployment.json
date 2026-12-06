@@ -5,8 +5,9 @@
   "circuitId": "1",
   "netlistHash": "0xb051c43df3ad63016368ac4a479779a375fb0a5c5401e0772e4b2438c00b1be3",
   "evalMatches": 256,
-  "escrow": "0xac28d3b39a68560116d07da4ac4be0ede5e988d1",
+  "escrow": "0xc1a8e6a84386406fbf16288b942e06d7653450b6",
   "escrowV1": "0x0f96d6b102f969b51d5f8f67919907134287d7f4",
+  "escrowV2": "0xac28d3b39a68560116d07da4ac4be0ede5e988d1",
   "treasury": "0xA37a8C08d0324A19893a4B55b376A79d9123aEcb",
   "protocolBps": 1000
 }

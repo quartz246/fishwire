@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
     val id: String,              // 0x + 32 bytes
     val sender: String,
     val recipient: String,
-    val fee: String,             // wei, decimal
+    val fee: String,             // relay fee, wei, decimal
+    val amount: String = "0",    // the payment to the receiver, wei, decimal
     val expiry: Long,            // unix seconds
     val body: String,            // the message text (utf-8)
     val senderSig: String,       // voucher signature
@@ -48,7 +49,7 @@ import java.util.concurrent.ConcurrentHashMap
 data class Peer(val addr: String, val dist: Int, val name: String, val seen: Long, val via: String, val sat: Boolean = false)
 data class Line(val at: Long, val text: String, val kind: String = "info")   // kind: info | send | hop | chain | pay | warn
 data class Outgoing(val p: Packet, var status: String)
-data class Inbox(val id: String, val from: String, val body: String, var status: String, val hops: Int)
+data class Inbox(val id: String, val from: String, val body: String, var status: String, val hops: Int, val amount: String = "0")
 
 object Relay {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -71,6 +72,9 @@ object Relay {
     var shareData by mutableStateOf(true)    // owner switch: carry other people's messages out over my data
     var dist by mutableStateOf(NO_ROUTE)
     var peerCount by mutableStateOf(0)
+    var earned by mutableStateOf(BigInteger.ZERO)   // unclaimed relay earnings held by the escrow
+    private var earnedKnown = false
+    private var started = false
     var nickname = ""
 
     private var wifi: NetLink? = null
@@ -85,6 +89,8 @@ object Relay {
     }
 
     fun start(ctx: Context) {
+        if (started) return
+        started = true
         app = ctx.applicationContext
         nickname = android.os.Build.MODEL
         val me = Wallet.address
@@ -94,7 +100,20 @@ object Relay {
         startBle()
         scope.launch { while (true) { tick(); delay(3000) } }
         scope.launch { while (true) { if (online) try { Chain.poll() } catch (e: Exception) { say("chain read failed: ${e.message}", "warn") }; delay(8000) } }
+        scope.launch { while (true) { if (online) try { checkEarned() } catch (_: Exception) {}; delay(4000) } }
         say("Fishwire is on. Your address ${Wallet.short(me)}")
+    }
+
+    /** Relay earnings are credited by the escrow when the receiver signs. Tell the owner when they go up. */
+    private fun checkEarned() {
+        val e = Chain.earned()
+        if (earnedKnown && e > earned) {
+            val got = Chain.okb(e - earned)
+            say("You earned $got OKB for carrying a payment", "pay")
+            RelayService.paid(app, "+$got OKB for carrying a payment")
+        }
+        if (!earnedKnown || e != earned) RelayService.status(app, if (e.signum() > 0) "Earned ${Chain.okb(e)} OKB so far" else "Earning on every payment you carry")
+        earned = e; earnedKnown = true
     }
 
     fun startBle() {
@@ -118,7 +137,7 @@ object Relay {
         peers.entries.removeIf { now - it.value.seen > 12_000 }
         val wasOnline = online
         online = hasInternet() && !dataOff
-        if (online && !wasOnline) say("You have data. Messages you hold go out now.", "chain")
+        if (online && !wasOnline) say("You have data. Payments you hold go out now.", "chain")
         dist = when {
             online && shareData -> 0
             online -> NO_ROUTE
@@ -192,6 +211,18 @@ object Relay {
 
     /** The agent's choice: post it myself if I have data, else hand it to the neighbour closest to data, else hold it. */
     private fun route(p: Packet) {
+        // my own payment and I have data: no relay needed, post it myself (no relay fee is charged)
+        if (online && p.hops.isEmpty() && p.sender == Wallet.address) {
+            holding.remove(p.id)
+            scope.launch {
+                try {
+                    val tx = Chain.post(p)
+                    say("Sent on X Layer directly, no relay needed · tx ${Wallet.short(tx)}", "chain")
+                    mark(p.id, "on chain, waiting for the receiver")
+                } catch (e: Exception) { say("Send failed, holding it: ${e.message}", "warn"); holding[p.id] = p }
+            }
+            return
+        }
         val iAmHolderAndSigned = p.hops.lastOrNull()?.a == Wallet.address
         if (online && shareData && iAmHolderAndSigned) {
             holding.remove(p.id)
@@ -207,7 +238,7 @@ object Relay {
         val used = p.hops.map { it.a }.toSet() + p.sender + p.recipient
         val best = peers.values.filter { it.addr !in used && it.dist < NO_ROUTE }.minByOrNull { it.dist }
         if (best == null) {
-            if (holding.putIfAbsent(p.id, p) == null) say("No route to data yet. Holding ${Wallet.short(p.id)} and passing it to the next phone that comes near.", "hop")
+            if (holding.putIfAbsent(p.id, p) == null) say("No route to data yet. Holding the payment and passing it to the next phone that comes near.", "hop")
             return
         }
         holding.remove(p.id)
@@ -223,32 +254,36 @@ object Relay {
         if (i >= 0) outbox[i] = Outgoing(outbox[i].p, status)
     }
 
-    /** Owner sends a message. The voucher lets any relay post it later; the fee comes out of the prepaid deposit. */
-    fun send(recipient: String, body: String, feeWei: BigInteger) {
+    /** Owner pays someone. The signed voucher lets any relay post it later; amount and relay fee come out of the prepaid balance. */
+    fun send(recipient: String, body: String, amountWei: BigInteger, feeWei: BigInteger) {
         val idb = ByteArray(32).also { rnd.nextBytes(it) }
         val id = Numeric.toHexString(idb)
         val expiry = System.currentTimeMillis() / 1000 + 24 * 3600
         val private = Privacy.isPrivateAddress(recipient)
         val sealed = if (private) Privacy.seal(recipient, body) else null
         val r = sealed?.oneTimeAddress ?: recipient.trim().lowercase()
-        val draft = Packet(id = id, sender = Wallet.address, recipient = r, fee = feeWei.toString(), expiry = expiry,
+        val draft = Packet(id = id, sender = Wallet.address, recipient = r, fee = feeWei.toString(), amount = amountWei.toString(), expiry = expiry,
             body = if (private) "" else body, senderSig = "", bin = sealed?.let { Numeric.toHexString(it.payload) } ?: "")
-        val v = Proofs.voucherHash(id, Wallet.address, r, feeWei, expiry, draft.payload())
+        val v = Proofs.voucherHash(id, Wallet.address, r, amountWei, feeWei, expiry, draft.payload())
         val p = draft.copy(senderSig = Numeric.toHexString(Wallet.sign(v)))
-        if (private) say("Private send: one-time address ${Wallet.short(r)}, message encrypted. Relays see neither who receives it nor what it says.", "send")
+        if (private) say("Private payment: one-time address ${Wallet.short(r)}, note encrypted. Relays can't see who you pay or what you wrote.", "send")
         scope.launch(Dispatchers.Main) { outbox.add(0, Outgoing(if (private) p.copy(body = "🔒 $body") else p, "looking for a route")) }
-        say("You sent ${Wallet.short(id)} to ${Wallet.short(r)} · fee ${Chain.okb(feeWei)} OKB, paid only if it arrives", "send")
+        say("You paid ${Chain.okb(amountWei)} OKB to ${Wallet.short(r)} · relay fee ${Chain.okb(feeWei)} OKB · nothing is charged unless it arrives", "send")
         route(p)
     }
 
-    /** Called by Chain when a Posted event names me as the recipient. */
-    fun delivered(id: String, from: String, body: String, hops: Int, oneTime: org.web3j.crypto.ECKeyPair? = null) = scope.launch(Dispatchers.Main) {
+    /** Called by Chain when a Posted event names me (or one of my one-time addresses) as the receiver. */
+    fun delivered(id: String, from: String, body: String, hops: Int, amount: BigInteger, oneTime: org.web3j.crypto.ECKeyPair? = null) = scope.launch(Dispatchers.Main) {
         if (inbox.any { it.id == id }) return@launch
-        inbox.add(0, Inbox(id, from, if (oneTime != null) "🔒 $body" else body, "received", hops))
-        say("${if (oneTime != null) "Private message" else "Message"} from ${Wallet.short(from)}: \"$body\" · came through $hops relays", "pay")
+        inbox.add(0, Inbox(id, from, if (oneTime != null) "🔒 $body" else body, "signing receipt", hops, amount.toString()))
+        val note = if (body.isBlank()) "" else " · \"$body\""
+        say("${if (oneTime != null) "Private payment" else "Payment"} of ${Chain.okb(amount)} OKB from ${Wallet.short(from)}$note · came through $hops relay${if (hops == 1) "" else "s"}", "pay")
         scope.launch {
-            try { val tx = Chain.settle(id, oneTime); say("Receipt signed. Relays paid · tx ${Wallet.short(tx)}", "pay"); setInbox(id, "relays paid") }
-            catch (e: Exception) { say("Receipt failed: ${e.message}", "warn") }
+            try {
+                val tx = Chain.settle(id, oneTime)
+                say("Receipt signed · ${Chain.okb(amount)} OKB is yours${if (oneTime != null) " (at your one-time address)" else ""} · relays paid · tx ${Wallet.short(tx)}", "pay")
+                setInbox(id, "received · relays paid")
+            } catch (e: Exception) { say("Receipt failed: ${e.message}", "warn") }
         }
     }
 
@@ -261,7 +296,7 @@ object Relay {
         if (p.sender != Wallet.address || SkyLink.sending) return
         val nonce = (rnd.nextInt().toLong() and 0xFFFFFFFFL)
         val id = SkyLink.skyId(p.sender, nonce)
-        val v = Proofs.voucherHash(id, p.sender, p.recipient, BigInteger(p.fee), p.expiry, p.payload())
+        val v = Proofs.voucherHash(id, p.sender, p.recipient, BigInteger(p.amount), BigInteger(p.fee), p.expiry, p.payload())
         val sky = p.copy(id = id, hops = emptyList(), next = "", senderSig = Numeric.toHexString(Wallet.sign(v)))
         holding.remove(p.id)
         say("Sky beam: ${SkyLink.pack(sky, nonce).size}-byte packet, ${SkyLink.symbols(SkyLink.pack(sky, nonce)).size} symbols", "hop")

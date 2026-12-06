@@ -26,7 +26,7 @@ import java.math.BigInteger
  * Link budget (500 km, phone +10 dBm): about 3 bit/s with an 18 dBi receive antenna, 10 bit/s with 24 dBi.
  *
  * Frame on air (bits): SYNC (32) ‖ length (8) ‖ sky packet, each data bit repeated R times, then CRC-16.
- * Sky packet (121 bytes + message): ver 2 ‖ nonce 4 ‖ sender 20 ‖ recipient 20 ‖ fee 8 (wei) ‖ expiry 4 ‖ voucher sig 65
+ * Sky packet (129 bytes + message): ver 3 ‖ nonce 4 ‖ sender 20 ‖ recipient 20 ‖ amount 8 ‖ fee 8 (wei) ‖ expiry 4 ‖ voucher sig 65
  *   ‖ len 1 ‖ message. msgId = keccak256("hop-sky" ‖ sender ‖ nonce), so it never travels.
  */
 object SkyLink {
@@ -43,9 +43,9 @@ object SkyLink {
 
     fun pack(p: Packet, nonce: Long): ByteArray {
         val o = ByteArrayOutputStream()
-        o.write(2); o.write(Numeric.toBytesPadded(BigInteger.valueOf(nonce), 4))
+        o.write(3); o.write(Numeric.toBytesPadded(BigInteger.valueOf(nonce), 4))
         o.write(Numeric.hexStringToByteArray(p.sender)); o.write(Numeric.hexStringToByteArray(p.recipient))
-        o.write(Numeric.toBytesPadded(BigInteger(p.fee), 8)); o.write(Numeric.toBytesPadded(BigInteger.valueOf(p.expiry), 4))
+        o.write(Numeric.toBytesPadded(BigInteger(p.amount), 8)); o.write(Numeric.toBytesPadded(BigInteger(p.fee), 8)); o.write(Numeric.toBytesPadded(BigInteger.valueOf(p.expiry), 4))
         o.write(Numeric.hexStringToByteArray(p.senderSig))
         val m = p.payload(); require(m.size <= 255); o.write(m.size); o.write(m)
         return o.toByteArray()

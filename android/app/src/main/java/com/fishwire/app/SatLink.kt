@@ -24,7 +24,7 @@ object SatLink {
         w(byteArrayOf(1))
         w(Numeric.hexStringToByteArray(p.id))
         w(Numeric.hexStringToByteArray(p.sender)); w(Numeric.hexStringToByteArray(p.recipient))
-        w(Numeric.toBytesPadded(BigInteger(p.fee), 12)); w(Numeric.toBytesPadded(BigInteger.valueOf(p.expiry), 8))
+        w(Numeric.toBytesPadded(BigInteger(p.amount), 12)); w(Numeric.toBytesPadded(BigInteger(p.fee), 12)); w(Numeric.toBytesPadded(BigInteger.valueOf(p.expiry), 8))
         w(Numeric.hexStringToByteArray(p.senderSig))
         w(byteArrayOf(p.hops.size.toByte()))
         for (h in p.hops) { w(Numeric.hexStringToByteArray(h.a)); w(Numeric.hexStringToByteArray(h.s)) }

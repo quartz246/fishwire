@@ -10,9 +10,9 @@ import java.math.BigInteger
 object Proofs {
     private fun b32(h: String) = Bytes32(Numeric.hexStringToByteArray(h))
 
-    fun voucherHash(id: String, sender: String, recipient: String, fee: BigInteger, expiry: Long, body: ByteArray): ByteArray =
+    fun voucherHash(id: String, sender: String, recipient: String, amount: BigInteger, fee: BigInteger, expiry: Long, body: ByteArray): ByteArray =
         Wallet.keccak(Wallet.abiEncode(Wallet.addr(Chain.escrow), Uint256(Chain.CHAIN_ID), b32(id), Wallet.addr(sender), Wallet.addr(recipient),
-            Uint256(fee), Uint256(BigInteger.valueOf(expiry)), Bytes32(Wallet.keccak(body))))
+            Uint256(amount), Uint256(fee), Uint256(BigInteger.valueOf(expiry)), Bytes32(Wallet.keccak(body))))
 
     fun hopHash(id: String, prev: String, hop: String): ByteArray =
         Wallet.keccak(Wallet.abiEncode(b32(id), Wallet.addr(prev), Wallet.addr(hop)))
@@ -20,7 +20,7 @@ object Proofs {
     fun receiptHash(id: String): ByteArray = Wallet.keccak(Wallet.abiEncode(b32(id), Utf8String("delivered")))
 
     fun checkVoucher(p: Packet): Boolean =
-        Wallet.recover(voucherHash(p.id, p.sender, p.recipient, BigInteger(p.fee), p.expiry, p.payload()), Numeric.hexStringToByteArray(p.senderSig)) == p.sender
+        Wallet.recover(voucherHash(p.id, p.sender, p.recipient, BigInteger(p.amount), BigInteger(p.fee), p.expiry, p.payload()), Numeric.hexStringToByteArray(p.senderSig)) == p.sender
 
     fun checkHops(p: Packet): Boolean {
         var prev = p.sender

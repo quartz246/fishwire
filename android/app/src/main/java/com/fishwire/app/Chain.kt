@@ -72,7 +72,7 @@ object Chain {
     fun withdraw() = send(Function("withdraw", emptyList(), emptyList()))
 
     fun post(p: Packet): String = send(Function("post", listOf(
-        Bytes32(Numeric.hexStringToByteArray(p.id)), Address(p.sender), Address(p.recipient), Uint96(BigInteger(p.fee)), Uint64(p.expiry),
+        Bytes32(Numeric.hexStringToByteArray(p.id)), Address(p.sender), Address(p.recipient), Uint96(BigInteger(p.amount)), Uint96(BigInteger(p.fee)), Uint64(p.expiry),
         DynamicBytes(p.payload()), DynamicBytes(Numeric.hexStringToByteArray(p.senderSig)),
         DynamicArray(Address::class.java, p.hops.map { Address(it.a) }),
         DynamicArray(DynamicBytes::class.java, p.hops.map { DynamicBytes(Numeric.hexStringToByteArray(it.s)) })), emptyList()))
@@ -84,8 +84,8 @@ object Chain {
         return send(Function("settle", listOf(Bytes32(Numeric.hexStringToByteArray(id)), DynamicBytes(sig)), emptyList()))
     }
 
-    /** Posted(bytes32 indexed msgId, address indexed sender, address indexed recipient, uint256 fee, uint64 expiry, bytes payload, address[] hops) */
-    private val POSTED = Numeric.toHexString(Wallet.keccak("Posted(bytes32,address,address,uint256,uint64,bytes,address[])".toByteArray()))
+    /** Posted(bytes32 indexed msgId, address indexed sender, address indexed recipient, uint256 amount, uint256 fee, uint64 expiry, bytes payload, address[] hops) */
+    private val POSTED = Numeric.toHexString(Wallet.keccak("Posted(bytes32,address,address,uint256,uint256,uint64,bytes,address[])".toByteArray()))
 
     fun poll() {
         val head = web3.ethBlockNumber().send().blockNumber
@@ -109,16 +109,18 @@ object Chain {
         @Suppress("UNCHECKED_CAST")
         val out = FunctionReturnDecoder.decode(l.data, listOf(
             TypeReference.create(Uint256::class.java) as TypeReference<Type<*>>,
+            TypeReference.create(Uint256::class.java) as TypeReference<Type<*>>,
             TypeReference.create(Uint64::class.java) as TypeReference<Type<*>>,
             TypeReference.create(DynamicBytes::class.java) as TypeReference<Type<*>>,
             object : TypeReference<DynamicArray<Address>>() {} as TypeReference<Type<*>>))
-        val payload = out[2].value as ByteArray
-        @Suppress("UNCHECKED_CAST") val hops = (out[3].value as List<Address>).size
+        val amount = out[0].value as BigInteger
+        val payload = out[3].value as ByteArray
+        @Suppress("UNCHECKED_CAST") val hops = (out[4].value as List<Address>).size
         if (recipient == Wallet.address) {
-            if (!settled(id) && !isSettledOnChain(id)) Relay.delivered(id, sender, String(payload), hops)
+            if (!settled(id) && !isSettledOnChain(id)) Relay.delivered(id, sender, String(payload), hops, amount)
         } else {
             val o = Privacy.open(recipient, payload) ?: return
-            if (!settled(id) && !isSettledOnChain(id)) Relay.delivered(id, sender, o.body, hops, o.oneTimeKey)
+            if (!settled(id) && !isSettledOnChain(id)) Relay.delivered(id, sender, o.body, hops, amount, o.oneTimeKey)
         }
     }
 

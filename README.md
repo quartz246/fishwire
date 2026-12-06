@@ -2,7 +2,7 @@
 
 # Fishwire: pay with no signal
 
-**Every phone with data becomes a paid cell tower.** A Fishwire payment hops from phone to phone over Bluetooth and Wi-Fi until it reaches someone with data, who posts it on X Layer. Relays are paid only when the receiver signs that it arrived, and a public **TapeOut circuit** decides who gets paid. No delivery, no charge.
+**Turn it on and get paid as a relay. Pay anyone with no data. Private when you need it.** A Fishwire payment hops from phone to phone over Bluetooth and Wi-Fi until it reaches someone with data, who posts it on X Layer. When the receiver signs that it arrived, the escrow pays the receiver the amount and pays the relays their fee. A public **TapeOut circuit** decides every payout. No delivery, no charge.
 
 Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 
@@ -12,28 +12,28 @@ Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 |---|---|
 | TapeOut processor (named "Hop" on-chain) | `0x97eF916F5787B5577fE7Fb874c291694d20f3A8D` |
 | Circuit ID | `1` (20 NAND, 8 inputs, 3 outputs, netlist hash `0xb051c43df3ad63016368ac4a479779a375fb0a5c5401e0772e4b2438c00b1be3`) |
-| Relay escrow (v2, 10% protocol fee) | `0xac28d3b39a68560116d07da4ac4be0ede5e988d1` |
-| Relay escrow (v1, first runs) | `0x0f96d6b102f969b51d5f8f67919907134287d7f4` |
+| Relay escrow (v3: real payments, 10% protocol fee) | `0xc1a8e6a84386406fbf16288b942e06d7653450b6` |
+| Earlier escrows (fee only) | v2 `0xac28d3b39a68560116d07da4ac4be0ede5e988d1`, v1 `0x0f96d6b102f969b51d5f8f67919907134287d7f4` |
 
 ## How it works
 
-1. **Sender, offline:** prepays a small deposit into the escrow while online. Later, with no data, the phone signs a *voucher* for one message: receiver, fee, expiry, payload hash.
-2. **Relays:** each phone that carries the packet signs its hop. Each phone's agent hands the packet to the neighbour closest to data. If nobody is near, it holds the packet and passes it on later (store and forward). It re-sends until the next hop confirms.
-3. **Gateway (the first relay with data):** calls `post()`. The message travels in the `Posted` event, so no server is needed.
-4. **Receiver:** finds the message on chain and signs a receipt. `settle()` reads eight signed facts, asks the TapeOut circuit, and pays out:
-   - `PAY_PATH`: 10% to the protocol. The other 90% goes to the relays (the gateway gets 40% of it, the rest is split equally).
-   - `DELIVERED_DIRECT`: fee back to the sender.
-   - `REFUND`: fee back to the sender after expiry.
+1. **Sender, offline:** adds money to a Fishwire balance in the escrow while online. Later, with no data, the phone signs a *voucher* for one payment: receiver, amount, relay fee, expiry, hash of the note.
+2. **Relays:** each phone that carries the packet signs its hop. Each phone's agent hands the packet to the neighbour closest to data. If nobody is near, it holds the packet and passes it on later (store and forward). It re-sends until the next hop confirms. The relay runs as a background service and notifies its owner when a delivery is paid.
+3. **Gateway (the first relay with data):** calls `post()`, which locks the amount and the fee. The note travels in the `Posted` event, so no server is needed.
+4. **Receiver:** finds the payment on chain and signs a receipt. `settle()` reads eight signed facts, asks the TapeOut circuit, and pays out:
+   - `PAY_PATH`: the amount goes to the receiver. Of the fee, 10% goes to the protocol and 90% to the relays (the gateway gets 40% of that, the rest is split equally).
+   - `DELIVERED_DIRECT`: the amount goes to the receiver and the fee goes back to the sender.
+   - `REFUND`: the amount and the fee go back to the sender after expiry.
 
 **Circuit inputs (bit 0 first):** locked, notSettled, receiptValid, pathValid, distinct, expired, pathNonEmpty, voucherValid. The escrow pins the netlist hash and checks it on every settle. Phones can evaluate the same netlist offline (TAP-02).
 
 **Trust:** every input is signed by the party a lie would hurt: sender voucher, relay hops, receiver receipt.
 
 ## Privacy
-- **Private addresses** (`hop:<pubkey>`): each send goes to a fresh one-time (stealth) address, and the payload is AES-GCM encrypted to the receiver. Relays and chain watchers see a never-seen address and ciphertext.
+- **Private addresses** (`hop:<pubkey>`): each payment goes to a fresh one-time (stealth) address, and the note is AES-GCM encrypted to the receiver. Relays and chain watchers see a never-seen address and ciphertext.
 - **One-time key receipts:** the receiver signs the receipt with the one-time key.
-- **No SIM, no IP:** the mesh hops carry neither.
-- **Limit:** the sender's deposit address is visible on chain.
+- **Not a mixer:** amounts and the sender's balance address are public, money enters and leaves through public X Layer addresses, and every payment ends with the receiver's signed receipt on chain.
+- **Limit:** a private payment lands at its one-time address. A one-tap sweep to the main wallet is not built yet.
 
 ## When nobody is near
 - **Satellite text:** a held packet packs into ~270 characters (two 150-character parts, `HOP1 i/n tag data`) for any satellite text messenger. The Fishwire bridge (`POST /sat`) rebuilds and posts it.
@@ -42,17 +42,18 @@ Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 
 ## Measured, simulated, not done
 
-**Measured live on mainnet:**
-- Mesh payment from a phone set to no data, through a relay with data: posted, then settled with a receipt, 16 s from send to payout.
-- Private send: received, decrypted, and settled with a one-time key.
-- 10% / 90% split on escrow v2.
+**Measured live on mainnet (escrow v3):**
+- Earning as a relay: a phone with the app in the background carried a 0.001 OKB payment. The receiver got 0.001 OKB, the phone earned 0.00018 OKB (90% of the fee) and the protocol got 0.00002 (10%).
+- Paying with no data: a phone set to no data paid 0.001 OKB through a relay with data. The receiver had it 9 s after the tap.
+- Private payment: one-time address, 70 encrypted bytes, received and settled with the one-time key.
 - Circuit eval matches the reference on all 256 inputs on chain.
 
 **Simulated:**
-- The satellite messenger's own hop: the text parts were delivered to the bridge by us.
+- The satellite messenger's own hop: the text parts were delivered to the bridge by us (run on the earlier escrow).
 - The Sky-beam receiver in orbit. A real phone transmits at −2 dBm; the simulation needs about a 33 dBi antenna in orbit for 90% delivery.
 
 **Not done:**
+- Payments are in OKB; stablecoins are next.
 - No receiver in orbit.
 - No ground SDR capture of Sky beam yet.
 
@@ -60,11 +61,11 @@ Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 
 | Path | What |
 |---|---|
-| `android/` | Fishwire app (Kotlin, Compose): wallet, Wi-Fi + Bluetooth mesh links, agent routing, private sends, satellite text, Sky beam |
+| `android/` | Fishwire app (Kotlin, Compose): wallet, pay screen, background relay service, Wi-Fi + Bluetooth mesh links, agent routing, private payments, satellite text, Sky beam |
 | `chain/contracts/RelayEscrow.sol` | escrow that asks the TapeOut circuit |
 | `chain/circuit/` | netlist builder, reference simulator, TAP-02 cross-check |
 | `chain/scripts/` | mint circuit, deploy, live end-to-end run |
-| `chain/node/relay.mjs` | relay node and satellite bridge, for any device with data |
+| `chain/node/relay.mjs`, `sender.mjs` | relay node with satellite bridge, and a sender node, for any device on the mesh |
 | `chain/SPEC.md` | exact bytes every phone signs |
 | `sky/` | Sky beam whitening check, link budget, simulation |
 
