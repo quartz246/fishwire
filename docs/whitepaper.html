@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Fishwire White Paper: Paid Phone-Mesh Payments on X Layer</title>
+<style>
+@font-face{font-family:Manrope;src:url(../brand/fonts/Manrope.ttf);font-weight:200 800}
+@page{size:A4;margin:18mm 17mm 18mm 17mm}
+body{font:10.6pt/1.55 Manrope,system-ui,sans-serif;color:#0B2540;margin:0}
+h1{font-size:30pt;letter-spacing:-1px;margin:0 0 2mm;font-weight:800}h1 span{color:#1F6FB2}
+.sub{font-size:13pt;color:#4A5B70;margin:0 0 6mm}
+.meta{font-size:9pt;color:#4A5B70;border-top:1px solid #DCE4EE;border-bottom:1px solid #DCE4EE;padding:2.5mm 0;margin-bottom:6mm}
+h2{font-size:14.5pt;margin:8mm 0 2mm;font-weight:800;color:#0B2540;break-after:avoid}
+h2 .n{color:#1F6FB2;margin-right:2mm}
+h3{font-size:11pt;margin:4mm 0 1mm;font-weight:700;break-after:avoid}
+p{margin:0 0 2.6mm}
+table{border-collapse:collapse;width:100%;margin:2mm 0 4mm;font-size:9.4pt;break-inside:avoid}
+th,td{border-bottom:1px solid #DCE4EE;padding:1.6mm 2mm;text-align:left;vertical-align:top}
+th{color:#4A5B70;font-weight:700;background:#F4F7FB}
+code,.mono{font:8.6pt ui-monospace,Menlo,monospace;color:#1F3B57;word-break:break-all}
+pre{font:8.4pt/1.45 ui-monospace,Menlo,monospace;background:#F4F7FB;border:1px solid #DCE4EE;border-radius:3mm;padding:3mm;white-space:pre-wrap;break-inside:avoid;margin:2mm 0 4mm}
+.abstract{background:#F4F7FB;border:1px solid #DCE4EE;border-radius:4mm;padding:4mm 5mm;margin-bottom:5mm}
+.kpis{display:flex;gap:3mm;margin:3mm 0 5mm}.kpi{flex:1;border:1px solid #DCE4EE;border-radius:3mm;padding:3mm;text-align:center}
+.kpi b{display:block;font-size:17pt;color:#1F6FB2;font-weight:800}.kpi span{font-size:8.4pt;color:#4A5B70}
+.tag{display:inline-block;font-size:7.8pt;font-weight:700;border-radius:2mm;padding:0.3mm 1.6mm;margin-right:1mm}
+.m{background:#E3F1E8;color:#1E6B3A}.s{background:#FFF1E6;color:#A24A12}.r{background:#EAF0F8;color:#1F6FB2}
+ul{margin:0 0 3mm 5mm;padding:0}li{margin-bottom:1mm}
+.small{font-size:8.6pt;color:#4A5B70}
+</style></head><body>
+
+<h1>Fish<span>wire</span></h1>
+<p class="sub">Paid phone-mesh payments for people with no signal, decided by a public TapeOut circuit on X Layer.</p>
+<div class="meta">White paper v1.0 · December 2026 · Built for OKX X Layer TapeOut Accelerate (Build X Series) · X Layer mainnet, chain 196</div>
+
+<div class="abstract"><b>Abstract.</b> Billions of people own a phone but cannot get online when they need to pay: there is no signal, no data plan or no credit. Fishwire lets such a phone pay anyway. A signed payment hops phone to phone over Bluetooth and Wi-Fi until it reaches a phone with data. That phone posts it to an escrow on X Layer. Relays are paid only when the receiver signs a receipt, and every payout decision is made by a 20-gate TapeOut circuit that anyone can read and re-run. Every input to that decision is signed by the party a lie would hurt, so no single party can fake a payout. Private sends use one-time addresses and end-to-end encryption. When no phone is near, the payment waits on the phone, or leaves as a few short satellite texts. The system is live on X Layer mainnet; this paper describes its design, its economics and what we have measured.</div>
+
+<div class="kpis">
+<div class="kpi"><b>6 s</b><span>send → on X Layer (live take)</span></div>
+<div class="kpi"><b>20</b><span>NAND gates decide every payout</span></div>
+<div class="kpi"><b>256/256</b><span>input vectors match on-chain</span></div>
+<div class="kpi"><b>10% / 90%</b><span>protocol / relays, enforced on-chain</span></div>
+</div>
+
+<h2><span class="n">1</span>Problem</h2>
+<p>Mobile payments assume connectivity. Where there is no signal, no data plan or no credit, which describes rural areas, disasters, crowded events, ships and data-poor households, a phone cannot send a payment or a message, even though phones with data are often a few metres away.</p>
+<p>Existing mesh messengers move messages over Bluetooth for free. Without payment nobody has a reason to keep a relay running, and without proof of delivery a sender cannot know the message arrived. Fishwire fixes both: relays earn per delivered message, and delivery is proven by the receiver's signature.</p>
+
+<h2><span class="n">2</span>System overview</h2>
+<table>
+<tr><th>Role</th><th>What it does</th><th>What it signs</th></tr>
+<tr><td>Sender (no data)</td><td>Prepays a deposit while online. Later, offline, writes a payment and hands it to a neighbour.</td><td>Voucher: escrow, chain, msgId, sender, receiver, fee, expiry, hash of payload</td></tr>
+<tr><td>Relay</td><td>Carries the packet toward data and confirms each hand-off.</td><td>Hop stamp: (msgId, previous holder, itself)</td></tr>
+<tr><td>Gateway (first relay with data)</td><td>Calls <code>post()</code>. The payload travels in the <code>Posted</code> event, so no server is needed.</td><td>Its own hop stamp; it must be the last hop</td></tr>
+<tr><td>Receiver</td><td>Finds the message on chain and signs a receipt. Anyone may submit it.</td><td>Receipt: (msgId, "delivered")</td></tr>
+<tr><td>TapeOut circuit</td><td>Turns 8 signed facts into one payout decision.</td><td>Public netlist, pinned by hash</td></tr>
+</table>
+
+<h2><span class="n">3</span>Protocol</h2>
+<h3>3.1 Signatures</h3>
+<p>All signatures are EIP-191 (<code>personal_sign</code>) over 32-byte digests of standard Solidity ABI encodings. Each phone's address is its mesh identity.</p>
+<pre>voucher = keccak256(abi.encode(escrow, chainId, msgId, sender, recipient, fee, expiry, keccak256(payload)))
+hop_i   = keccak256(abi.encode(msgId, prev, hop_i))      prev = sender for i = 0, else hop_{i-1}
+receipt = keccak256(abi.encode(msgId, "delivered"))</pre>
+<p>The app's digests are unit-tested byte for byte against Solidity's encoding.</p>
+
+<h3>3.2 Escrow</h3>
+<ul>
+<li><b>Deposits.</b> <code>deposit()</code> funds a sender's balance. Withdrawals wait 6 hours, so vouchers already in flight stay good.</li>
+<li><b>Posting.</b> <code>post(msgId, sender, recipient, fee, expiry, payload, senderSig, hops[], hopSigs[])</code> checks the voucher and locks the fee from the sender's deposit. Only the last hop may call it, which stops front-running. Limits: at most 8 hops and a 2,048-byte payload.</li>
+<li><b>Settling.</b> <code>settle(msgId, receiptSig)</code> computes the facts, asks the circuit and pays out. After expiry, anyone can trigger a refund.</li>
+</ul>
+
+<h3>3.3 The payout circuit (TapeOut)</h3>
+<p>The decision is a TapeOut netlist (TAP-02) of <b>20 NAND gates</b>, taped out on our own processor through the TapeOut factory. The escrow stores the netlist's hash at deploy time, re-checks it on every settle, and calls the processor's <code>eval</code>.</p>
+<p>Inputs, bit 0 first: <code>locked, notSettled, receiptValid, pathValid, distinct, expired, pathNonEmpty, voucherValid</code>.</p>
+<pre>live      = locked ∧ notSettled
+good      = receiptValid ∧ voucherValid ∧ pathValid ∧ distinct
+PAY_PATH         = live ∧ good ∧ pathNonEmpty
+DELIVERED_DIRECT = live ∧ good ∧ ¬pathNonEmpty          → fee back to the sender
+REFUND           = live ∧ expired ∧ ¬good               → fee back to the sender
+none set         → revert</pre>
+<p>All 256 input combinations were checked three times: against a JavaScript reference, against the official TAP-02 reference evaluator, and against the live processor on X Layer. Because the rule is plain gates, every phone can evaluate it offline and show "you will be paid X" before anything is posted.</p>
+
+<h3>3.4 Routing agent</h3>
+<p>Each phone advertises its distance to data: 0 if it has data, otherwise 1 plus the smallest distance among its neighbours. The agent works like this:</p>
+<ul>
+<li>It hands a packet to the neighbour closest to data that is not already on the path.</li>
+<li>If no neighbour has a route, it holds the packet and passes it to the next phone that comes near (store and forward).</li>
+<li>Every hand-off is acknowledged and re-sent until confirmed. A dead link can swallow a write without reporting an error, which we saw in live tests.</li>
+</ul>
+<p>Links: Wi-Fi (DNS-SD + TCP) and Bluetooth LE, with phones acting in both central and peripheral roles.</p>
+
+<h2><span class="n">4</span>Trust: why no one can fake a payout</h2>
+<table>
+<tr><th>Attack</th><th>Why it fails</th></tr>
+<tr><td>Relay invents a delivery</td><td>It needs the receiver's receipt signature.</td></tr>
+<tr><td>Relay adds itself to the path twice, or poses as sender or receiver</td><td><code>distinct</code> is false, so nothing is paid.</td></tr>
+<tr><td>Relay forges another hop or alters the payload</td><td>The chained hop stamps and the voucher's payload hash break.</td></tr>
+<tr><td>Someone front-runs the gateway's post</td><td><code>post</code> requires the caller to be the last signed hop.</td></tr>
+<tr><td>Double post or double settle</td><td>msgId is unique, and <code>notSettled</code> is a circuit input.</td></tr>
+<tr><td>Sender empties the deposit while vouchers are in flight</td><td>Withdrawals wait 6 hours.</td></tr>
+<tr><td>Operator changes the rule</td><td>The netlist hash is pinned and re-checked on every settle.</td></tr>
+</table>
+<p class="small">Out of scope: a receiver colluding with relays against itself, and sybil relays that receive nothing unless a real receiver signs. Fees are small and paid only on delivery, which limits what such attacks can gain.</p>
+
+<h2><span class="n">5</span>Privacy</h2>
+<p>A receiver can publish a private address <code>hop:&lt;compressed public key P&gt;</code>. For each send, the sender picks a random <i>r</i> and computes:</p>
+<pre>R = r·G     S = r·P     h = keccak256(S)
+one-time address = addr(P + h·G)     key = keccak256(S ‖ "enc")
+payload on chain = 0x48 ‖ R ‖ nonce ‖ AES-GCM(key, message)</pre>
+<ul>
+<li><b>Relays and chain watchers</b> see a never-before-seen address and ciphertext.</li>
+<li><b>The receiver</b> recovers S = p·R, opens the message, and signs the receipt with the one-time key p + h.</li>
+<li><b>The mesh</b> carries no SIM, phone number or IP address.</li>
+<li><b>Limit:</b> the sender's deposit address is visible on chain. Sender unlinkability through rotating deposit keys is future work.</li>
+</ul>
+
+<h2><span class="n">6</span>When nobody is near</h2>
+<ul>
+<li><b>Store and forward.</b> The packet waits on the phone and moves with the next phone that passes. <span class="tag m">measured</span></li>
+<li><b>Satellite text.</b> The signed packet packs into about 180 bytes plus the message, sent as base64url in 150-character parts (<code>HOP1 i/n tag data</code>). Any satellite text messenger can carry it, and the Fishwire bridge rebuilds and posts it. <span class="tag m">bridge measured</span> <span class="tag s">messenger hop simulated</span></li>
+<li><b>Satellite networks.</b> Phones on direct-to-cell satellite (Android 15+ <code>TRANSPORT_SATELLITE</code>, with the app declaring <code>PROPERTY_SATELLITE_DATA_OPTIMIZED</code>) act as gateways. <span class="tag r">built, not tested on satellite</span></li>
+<li><b>Sky beam.</b> Our own experimental uplink. The phone pre-whitens Bluetooth advertisements so they go out on channel 37 as a slow two-tone FSK, and a receiver in orbit would integrate the energy.
+  <ul>
+  <li>Measured on a real phone: −2 dBm transmit power. A 139-byte packet is about 3,400 tones and takes about 6 minutes.</li>
+  <li>Simulated: about 33 dBi of receive gain is needed at zenith for 90% delivery, roughly a 1–1.5 m dish.</li>
+  </ul>
+  <span class="tag m">transmitter measured</span> <span class="tag s">orbit receiver simulated, not flown</span></li>
+</ul>
+
+<h2><span class="n">7</span>Economics</h2>
+<table>
+<tr><th>Item</th><th>Value</th></tr>
+<tr><td>Protocol fee</td><td>10% of each delivered fee, sent to the treasury on chain</td></tr>
+<tr><td>Relay share</td><td>90% of the fee. The gateway takes 40% of that share, and the other relays split the rest equally. A single relay takes all of it.</td></tr>
+<tr><td>Not delivered</td><td>No charge: refund after expiry</td></tr>
+<tr><td>App fee presets</td><td>0.00005 / 0.0001 / 0.0002 OKB (Patient / Normal / Fast)</td></tr>
+<tr><td>Gateway cost</td><td>X Layer gas at 0.02 gwei. One post plus one settle costs a small fraction of the Normal fee.</td></tr>
+</table>
+<p><b>Customers:</b> payment and remittance apps in low-signal regions (through an SDK), aid groups that pre-fund deposits so victims send for free, festivals and events when networks jam, ships and remote sites, and people who want private payments.</p>
+<p><b>Supply:</b> people with data earn from capacity they already pay for, so recruiting relays doesn't depend on subsidies.</p>
+
+<h2><span class="n">8</span>Deployment and measurements (X Layer mainnet)</h2>
+<table>
+<tr><th>Item</th><th>Value</th></tr>
+<tr><td>TapeOut processor (named "Hop" on chain)</td><td class="mono">0x97eF916F5787B5577fE7Fb874c291694d20f3A8D</td></tr>
+<tr><td>Circuit</td><td>#1 · 20 NAND · 8 in / 3 out · netlist hash <span class="mono">0xb051c43d…c00b1be3</span></td></tr>
+<tr><td>Relay escrow v2 (10% fee)</td><td class="mono">0xac28d3b39a68560116d07da4ac4be0ede5e988d1</td></tr>
+<tr><td>10/90 split, live</td><td>A 0.0002 OKB fee paid exactly 0.00002 to the treasury and 0.00018 to the relays</td></tr>
+<tr><td>Mesh payment, live</td><td>Phone set to no data → relay with data → on X Layer 6 s after send; receipt signed when the receiver came online</td></tr>
+<tr><td>Private send, live</td><td>One-time address, 92 encrypted bytes, receipt signed with the one-time key</td></tr>
+<tr><td>Satellite-text bridge, live</td><td>3 text parts rebuilt and posted</td></tr>
+<tr><td>Tests</td><td>18/18 contract tests; app digest and privacy round-trip tests</td></tr>
+</table>
+
+<h2><span class="n">9</span>Limitations</h2>
+<ul>
+<li>Demo footage uses one phone set to no data and a relay node with data. A multi-phone Bluetooth field test is next.</li>
+<li>The sender's deposit address is public.</li>
+<li>The Sky-beam receiver is not built. Ground validation needs a 2.4 GHz software radio.</li>
+<li>Android caps app Bluetooth transmit power, which drives the antenna requirement.</li>
+<li>No third-party audit yet.</li>
+</ul>
+
+<h2><span class="n">10</span>Roadmap</h2>
+<ol>
+<li>Wallet SDK (Android, then iOS) and a multi-phone field pilot.</li>
+<li>Longer-range Bluetooth (LE Coded) for fewer, longer hops.</li>
+<li>Sender privacy with rotating deposit keys.</li>
+<li>An audit and a gas-optimised escrow.</li>
+<li>Sky beam ground test with a software radio, then a receiver in orbit.</li>
+</ol>
+<p class="small">The payout circuit, the escrow, the signing specification and the simulations are in the project repository. Every value in this paper comes from the live deployment or from the labelled simulations.</p>
+</body></html>
