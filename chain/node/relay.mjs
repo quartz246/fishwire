@@ -124,4 +124,4 @@ setInterval(async () => { try {
     const rd = await pub.readContract({ address: E, abi, functionName: 'receiptDigest', args: [id] })
     const tx = await createWalletClient({ account: inbox, chain: xl, transport: http() }).writeContract({ address: E, abi, functionName: 'settle', args: [id, await inbox.signMessage({ message: { raw: rd } })] })
     await pub.waitForTransactionReceipt({ hash: tx }); log('RECEIPT signed, relays paid, tx', tx)
-  } } catch (e) { log('inbox err', e.shortMessage || e.message) } }, 4000)
+  } } catch (e) { log('inbox err', e.shortMessage || e.message) } }, 1000)

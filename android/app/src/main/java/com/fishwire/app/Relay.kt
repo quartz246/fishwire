@@ -99,7 +99,8 @@ object Relay {
         disc = MeshDiscovery(app, wifi!!, l).also { it.start() }
         startBle()
         scope.launch { while (true) { tick(); delay(3000) } }
-        scope.launch { while (true) { if (online) try { Chain.poll() } catch (e: Exception) { say("chain read failed: ${e.message}", "warn") }; delay(8000) } }
+        scope.launch { while (true) { delay(1000); try { resendUnconfirmed() } catch (_: Exception) {} } }
+        scope.launch { while (true) { if (online) try { Chain.poll() } catch (e: Exception) { say("chain read failed: ${e.message}", "warn") }; delay(3000) } }
         scope.launch { while (true) { if (online) try { checkEarned() } catch (_: Exception) {}; delay(4000) } }
         say("Fishwire is on. Your address ${Wallet.short(me)}")
     }
@@ -147,10 +148,13 @@ object Relay {
         hello()
         // retry anything waiting for a route (the store-and-forward part)
         for (p in holding.values.toList()) route(p)
-        // re-send anything the next hop has not confirmed (a dead link swallows a write without an error)
+    }
+
+    /** Re-send anything the next hop has not confirmed, once a second (a dead link swallows a write without an error). */
+    private fun resendUnconfirmed() {
         for ((id, v) in handed.entries.toList()) {
             val (p, n) = v
-            if (n >= 20 || !peers.containsKey(p.next)) { handed.remove(id); holding[id] = p.copy(next = ""); continue }
+            if (n >= 45 || !peers.containsKey(p.next)) { handed.remove(id); holding[id] = p.copy(next = ""); continue }
             handed[id] = p to n + 1
             broadcast(json.encodeToString(Packet.serializer(), p).toByteArray())
         }
