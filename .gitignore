@@ -14,6 +14,9 @@ video/phone/
 *.mp4
 *.apk
 FORM_ANSWERS.md
+SUBMISSION.md
+.wrangler/
+incoming/
 video/
 site/
 brand/hall.*

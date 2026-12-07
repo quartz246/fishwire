@@ -28,12 +28,12 @@ ul{margin:0 0 3mm 5mm;padding:0}li{margin-bottom:1mm}
 
 <h1>Fish<span>wire</span></h1>
 <p class="sub">Paid phone-mesh payments for people with no signal, decided by a public TapeOut circuit on X Layer.</p>
-<div class="meta">White paper v1.1 · December 2026 · Built for OKX X Layer TapeOut Accelerate (Build X Series) · X Layer mainnet, chain 196</div>
+<div class="meta">White paper v1.2 · December 2026 · Built for OKX X Layer TapeOut Accelerate (Build X Series) · X Layer mainnet, chain 196</div>
 
 <div class="abstract"><b>Abstract.</b> Billions of people own a phone but cannot get online when they need to pay: there is no signal, no data plan or no credit. Fishwire lets such a phone pay anyway. A signed payment hops phone to phone over Bluetooth and Wi-Fi until it reaches a phone with data. That phone posts it to an escrow on X Layer. When the receiver signs a receipt, the escrow pays the receiver the amount and pays the relays their fee. Every payout decision is made by a 20-gate TapeOut circuit that anyone can read and re-run. Every input to that decision is signed by the party a lie would hurt, so no single party can fake a payout. Private sends use one-time addresses and end-to-end encryption. When no phone is near, the payment waits on the phone, or leaves as a few short satellite texts. The system is live on X Layer mainnet; this paper describes its design, its economics and what we have measured.</div>
 
 <div class="kpis">
-<div class="kpi"><b>9 s</b><span>tap → money in the receiver's wallet (live take)</span></div>
+<div class="kpi"><b>7 s</b><span>tap → "Delivered" on a phone with no data (live take)</span></div>
 <div class="kpi"><b>20</b><span>NAND gates decide every payout</span></div>
 <div class="kpi"><b>256/256</b><span>input vectors match on-chain</span></div>
 <div class="kpi"><b>10% / 90%</b><span>protocol / relays, enforced on-chain</span></div>
@@ -86,6 +86,7 @@ none set         → revert</pre>
 <li>If no neighbour has a route, it holds the packet and passes it to the next phone that comes near (store and forward).</li>
 <li>Every hand-off is acknowledged and re-sent until confirmed. A dead link can swallow a write without reporting an error, which we saw in live tests.</li>
 </ul>
+<p>When the receiver signs, the relay that posted the payment tells the sender over the mesh, so a phone with no data still sees "Delivered" and how long it took.</p>
 <p>Links: Wi-Fi (DNS-SD + TCP) and Bluetooth LE, with phones acting in both central and peripheral roles. On Android the relay runs as a foreground service, so it keeps carrying payments while the app is in the background and notifies the owner when a delivery is paid.</p>
 
 <h2><span class="n">4</span>Trust: why no one can fake a payout</h2>
@@ -145,9 +146,9 @@ payload on chain = 0x48 ‖ R ‖ nonce ‖ AES-GCM(key, message)</pre>
 <tr><td>TapeOut processor (named "Hop" on chain)</td><td class="mono">0x97eF916F5787B5577fE7Fb874c291694d20f3A8D</td></tr>
 <tr><td>Circuit</td><td>#1 · 20 NAND · 8 in / 3 out · netlist hash <span class="mono">0xb051c43d…c00b1be3</span></td></tr>
 <tr><td>Relay escrow v3 (real payments, 10% fee)</td><td class="mono">0xc1a8e6a84386406fbf16288b942e06d7653450b6</td></tr>
-<tr><td>Earning as a relay, live</td><td>Phone with the app in the background carried a 0.001 OKB payment. Receiver got 0.001 OKB; the phone earned 0.00018 OKB (90% of the 0.0002 fee); Fishwire got 0.00002 (10%). Receipt <span class="mono">0x54bdd5cc…ed8ef1fcd</span></td></tr>
-<tr><td>Paying with no data, live</td><td>Phone set to no data → relay with data → receiver had 0.001 OKB 9 s after the tap. Receipt <span class="mono">0xf82520d4…cb8f602c</span></td></tr>
-<tr><td>Private payment, live</td><td>One-time address, 70 encrypted bytes, 0.001 OKB received, receipt signed with the one-time key</td></tr>
+<tr><td>Earning as a relay, live</td><td>Phone with the app in the background carried a 0.0005 OKB payment. The receiver got 0.0005 OKB; the phone earned 0.00018 OKB (90% of the 0.0002 fee); Fishwire got 0.00002 (10%). Receipt <span class="mono">0xc3991d2b…efb2c2ad1</span></td></tr>
+<tr><td>Paying with no data, live</td><td>Phone set to no data → relay with data → the phone showed "Delivered" 7 s after the tap, 0.001 OKB in the receiver's wallet. Receipt <span class="mono">0xc8c15e07…e3f8de0b</span></td></tr>
+<tr><td>Private payment, live</td><td>One-time address, 70 encrypted bytes, 0.0005 OKB received, receipt signed with the one-time key</td></tr>
 <tr><td>Satellite-text bridge</td><td>3 text parts rebuilt and posted on the earlier escrow; the messenger's own hop was simulated</td></tr>
 <tr><td>Tests</td><td>25/25 contract tests, including a reverting receiver and a re-entrancy attempt; app digest and privacy round-trip tests</td></tr>
 </table>

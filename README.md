@@ -6,6 +6,8 @@
 
 Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 
+**Site and demo film:** https://fishwire.pages.dev · **White paper:** [`docs/Fishwire_Whitepaper.pdf`](docs/Fishwire_Whitepaper.pdf)
+
 - Chain: X Layer mainnet (chain id 196)
 
 | What | Address |
@@ -43,9 +45,9 @@ Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 ## Measured, simulated, not done
 
 **Measured live on mainnet (escrow v3):**
-- Earning as a relay: a phone with the app in the background carried a 0.001 OKB payment. The receiver got 0.001 OKB, the phone earned 0.00018 OKB (90% of the fee) and the protocol got 0.00002 (10%).
-- Paying with no data: a phone set to no data paid 0.001 OKB through a relay with data. The receiver had it 9 s after the tap.
-- Private payment: one-time address, 70 encrypted bytes, received and settled with the one-time key.
+- Earning as a relay: a phone with the app in the background carried a 0.0005 OKB payment. The receiver got 0.0005 OKB, the phone earned 0.00018 OKB (90% of the 0.0002 fee) and the protocol got 0.00002 (10%). Tx `0xc3991d2bfd81e90122e29c0f1f99aa40d8f4b46ebf6b524f299c6a3efb2c2ad1`.
+- Paying with no data: a phone set to no data paid 0.001 OKB through a relay with data. The phone showed "Delivered" 7 s after the tap. Tx `0xc8c15e0728574afad04f7b113bf97dd6164015bfded319c3fd4e2ce4e3f8de0b`.
+- Private payment: one-time address, 70 encrypted bytes, 0.0005 OKB received and settled with the one-time key.
 - Circuit eval matches the reference on all 256 inputs on chain.
 
 **Simulated:**
@@ -53,7 +55,9 @@ Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 - The Sky-beam receiver in orbit. A real phone transmits at −2 dBm; the simulation needs about a 33 dBi antenna in orbit for 90% delivery.
 
 **Not done:**
+- The demo uses one phone and Fishwire relay nodes on the same Wi-Fi mesh. A multi-phone Bluetooth field test is next.
 - Payments are in OKB; stablecoins are next.
+- No iOS app and no third-party audit yet.
 - No receiver in orbit.
 - No ground SDR capture of Sky beam yet.
 
@@ -68,6 +72,8 @@ Built for **OKX X Layer TapeOut Accelerate (Build X Series)**.
 | `chain/node/relay.mjs`, `sender.mjs` | relay node with satellite bridge, and a sender node, for any device on the mesh |
 | `chain/SPEC.md` | exact bytes every phone signs |
 | `sky/` | Sky beam whitening check, link budget, simulation |
+| `docs/` | white paper (HTML source and PDF) |
+| `pages/` | the website (static page and a small function that serves the film with byte ranges) |
 
 **Build the app:** `cd android && ./gradlew :app:assembleDebug` (JDK 21).
 
